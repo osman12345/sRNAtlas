@@ -53,19 +53,69 @@ def render_input_tab():
         st.info("Use reads that did NOT align to known miRNAs")
         
         # Check for unaligned files from alignment step
-        if 'alignment_results' in st.session_state and st.session_state.alignment_results:
-            unaligned_files = []
-            for result in st.session_state.alignment_results:
-                if 'unaligned_file' in result and Path(result['unaligned_file']).exists():
+        # alignment_results is a dict {sample_name: result_dict}, so iterate .values()
+        unaligned_files = []
+        alignment_results = st.session_state.get('alignment_results')
+        if alignment_results:
+            results_iter = alignment_results.values() if isinstance(alignment_results, dict) else alignment_results
+            for result in results_iter:
+                if isinstance(result, dict) and result.get('unaligned_file') and Path(result['unaligned_file']).exists():
                     unaligned_files.append(result['unaligned_file'])
-            
-            if unaligned_files:
-                st.success(f"Found {len(unaligned_files)} unaligned read files")
-                use_unaligned = st.checkbox("Use unaligned reads from alignment", value=True)
-                if use_unaligned:
-                    st.session_state.novel_input_files = unaligned_files
-        
-        # Manual upload option
+
+        # Fallback: scan alignment output directory for *_unaligned.fq files
+        if not unaligned_files:
+            output_dir = st.session_state.get('alignment_output_dir') or st.session_state.get('output_dir')
+            if output_dir:
+                align_dir = Path(output_dir)
+                if (align_dir / "alignment").exists():
+                    align_dir = align_dir / "alignment"
+                if align_dir.exists():
+                    found = sorted(align_dir.glob("*_unaligned.fq"))
+                    unaligned_files = [str(f) for f in found if f.stat().st_size > 0]
+
+        if unaligned_files:
+            st.success(f"Found {len(unaligned_files)} unaligned read files")
+            for uf in unaligned_files:
+                st.caption(f"  • {Path(uf).name}")
+            use_unaligned = st.checkbox("Use unaligned reads from alignment", value=True)
+            if use_unaligned:
+                st.session_state.novel_input_files = unaligned_files
+        else:
+            st.info("No unaligned reads detected from alignment step.")
+
+        # Manual path input for existing files on disk
+        st.markdown("**Or enter path to unaligned FASTQ files:**")
+        manual_path = st.text_input(
+            "Directory or file path",
+            placeholder="/path/to/output/alignment/",
+            key="novel_manual_path"
+        )
+        if manual_path:
+            manual_path = Path(manual_path)
+            if manual_path.is_file() and manual_path.exists():
+                st.session_state.novel_input_files = [str(manual_path)]
+                st.success(f"✅ 1 file loaded: {manual_path.name}")
+            elif manual_path.is_dir() and manual_path.exists():
+                found = sorted(
+                    list(manual_path.glob("*_unaligned.fq")) +
+                    list(manual_path.glob("*_unaligned.fastq")) +
+                    list(manual_path.glob("*.fq")) +
+                    list(manual_path.glob("*.fastq")) +
+                    list(manual_path.glob("*.fq.gz")) +
+                    list(manual_path.glob("*.fastq.gz"))
+                )
+                found = [f for f in found if f.stat().st_size > 0]
+                if found:
+                    st.session_state.novel_input_files = [str(f) for f in found]
+                    st.success(f"✅ {len(found)} file(s) found")
+                    for f in found:
+                        st.caption(f"  • {f.name}")
+                else:
+                    st.warning("No FASTQ files found in that directory.")
+            else:
+                st.error("Path does not exist.")
+
+        # File uploader option
         st.markdown("**Or upload FASTQ files:**")
         uploaded = st.file_uploader(
             "Upload unaligned reads",
@@ -73,6 +123,21 @@ def render_input_tab():
             accept_multiple_files=True,
             key="novel_fastq_upload"
         )
+
+        if uploaded:
+            # Save uploaded files to disk so the analysis pipeline can read them
+            upload_dir = Path(tempfile.gettempdir()) / "sRNAtlas_novel_uploads"
+            upload_dir.mkdir(parents=True, exist_ok=True)
+
+            saved_files = []
+            for uf in uploaded:
+                save_path = upload_dir / uf.name
+                with open(save_path, 'wb') as f:
+                    f.write(uf.getbuffer())
+                saved_files.append(str(save_path))
+
+            st.session_state.novel_input_files = saved_files
+            st.success(f"✅ {len(saved_files)} uploaded file(s) loaded")
     
     with col2:
         st.markdown("#### Reference Genome")

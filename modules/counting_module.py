@@ -763,7 +763,9 @@ def render_filtering():
     """Render filtering section"""
     st.subheader("Low-Count Filtering")
 
-    counts = st.session_state.get('annotated_counts') or st.session_state.get('count_matrix')
+    counts = st.session_state.get('annotated_counts')
+    if counts is None:
+        counts = st.session_state.get('count_matrix')
 
     if counts is None:
         st.info("Please load count data first.")

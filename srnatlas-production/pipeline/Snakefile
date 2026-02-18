@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""
+sRNAtlas Production Snakemake Pipeline
+Main workflow orchestration for small RNA-seq analysis
+
+Supports both single-reference (legacy) and sequential multi-reference
+alignment via OrganismReferenceProfile alignment steps.
+"""
+
+import sys
+import json
+from pathlib import Path
+
+# Load configuration file
+configfile: "config.yaml"
+
+# Add project root to path for core imports
+project_root = Path(workflow.basedir).parent
+sys.path.insert(0, str(project_root))
+
+# Extract configuration
+JOB_ID = config["job_id"]
+SAMPLES = config["samples"]  # dict: {sample_name: fastq_path}
+SAMPLE_NAMES = sorted(list(SAMPLES.keys()))
+OUTPUT_DIR = config["output_dir"]
+STEPS = config.get("steps", [
+    "qc", "trimming", "alignment", "post_align_qc", "counting",
+    "de", "enrichment", "targets", "isomirs", "novel_mirna", "report"
+])
+SETTINGS = config.get("settings", {})
+METADATA_FILE = config.get("metadata_file", "")
+
+# ── Reference configuration ────────────────────────────────────────
+#
+# Two modes:
+#
+# 1. Sequential multi-reference (new):
+#    config["alignment_steps"] = [
+#        {"step_id": "contaminant", "index_prefix": "...", "mode": "subtract", ...},
+#        {"step_id": "mirna_strict", "index_prefix": "...", "mode": "subtract_and_count", ...},
+#        ...
+#    ]
+#
+# 2. Legacy single-reference:
+#    config["reference"] = {"genome_path": "...", "index_prefix": "...", "annotation_path": "..."}
+#
+ALIGNMENT_STEPS = config.get("alignment_steps", [])
+REFERENCE = config.get("reference", {})
+
+# Backward compat: if no alignment_steps, build one from legacy REFERENCE
+if not ALIGNMENT_STEPS and REFERENCE:
+    ALIGNMENT_STEPS = [{
+        "step_id": "primary",
+        "index_prefix": REFERENCE.get("index_prefix", ""),
+        "fasta_path": REFERENCE.get("genome_path", REFERENCE.get("fasta_path", "")),
+        "annotation_path": REFERENCE.get("annotation_path", ""),
+        "mode": "subtract_and_count",
+        "counting_strategy": "per_entry",
+        "mismatches": SETTINGS.get("alignment", {}).get("mismatches", 1),
+        "max_alignments": SETTINGS.get("alignment", {}).get("max_alignments", 10),
+        "best_mode": SETTINGS.get("alignment", {}).get("best_mode", True),
+        "strata": SETTINGS.get("alignment", {}).get("strata", True),
+        "pass_label": None,
+        "require_strict_hit": False,
+        "reference_type": "custom",
+    }]
+
+# Validate
+if not SAMPLE_NAMES:
+    raise ValueError("No samples defined in configuration")
+
+if "alignment" in STEPS and not ALIGNMENT_STEPS:
+    raise ValueError(
+        "Alignment is enabled but no alignment_steps or reference configuration found. "
+        "Provide either 'alignment_steps' (sequential multi-reference) or "
+        "'reference' (legacy single-reference) in the pipeline config."
+    )
+
+# Include modular rule files
+include: "rules/qc.smk"
+include: "rules/trimming.smk"
+include: "rules/alignment.smk"
+include: "rules/post_align_qc.smk"
+include: "rules/counting.smk"
+include: "rules/de.smk"
+include: "rules/enrichment.smk"
+include: "rules/targets.smk"
+include: "rules/isomirs.smk"
+include: "rules/novel_mirna.smk"
+include: "rules/report.smk"
+
+
+def get_targets():
+    """Build target list based on enabled pipeline steps"""
+    targets = []
+
+    if "qc" in STEPS:
+        targets.extend(expand(
+            OUTPUT_DIR + "/qc/{sample}_qc.json",
+            sample=SAMPLE_NAMES
+        ))
+
+    if "trimming" in STEPS:
+        targets.extend(expand(
+            OUTPUT_DIR + "/trimmed/{sample}_trimmed.fastq",
+            sample=SAMPLE_NAMES
+        ))
+
+    if "alignment" in STEPS:
+        targets.extend(expand(
+            OUTPUT_DIR + "/alignment/{sample}_sorted.bam",
+            sample=SAMPLE_NAMES
+        ))
+        targets.extend(expand(
+            OUTPUT_DIR + "/alignment/{sample}_sorted.bam.bai",
+            sample=SAMPLE_NAMES
+        ))
+
+    if "post_align_qc" in STEPS:
+        targets.extend(expand(
+            OUTPUT_DIR + "/post_align_qc/{sample}_post_qc.json",
+            sample=SAMPLE_NAMES
+        ))
+
+    if "counting" in STEPS:
+        targets.append(OUTPUT_DIR + "/counting/count_matrix.csv")
+        targets.append(OUTPUT_DIR + "/counting/normalized_counts.csv")
+        targets.append(OUTPUT_DIR + "/counting/filtered_counts.csv")
+
+    if "de" in STEPS:
+        targets.append(OUTPUT_DIR + "/de/de_results.json")
+
+    if "enrichment" in STEPS:
+        targets.append(OUTPUT_DIR + "/enrichment/enrichment_results.json")
+
+    if "targets" in STEPS:
+        targets.append(OUTPUT_DIR + "/targets/target_predictions.json")
+
+    if "isomirs" in STEPS:
+        targets.append(OUTPUT_DIR + "/isomirs/isomir_results.json")
+
+    if "novel_mirna" in STEPS:
+        targets.append(OUTPUT_DIR + "/novel_mirna/novel_mirna_results.json")
+
+    if "report" in STEPS:
+        targets.append(OUTPUT_DIR + "/report/pipeline_report.html")
+        targets.append(OUTPUT_DIR + "/report/summary.json")
+
+    return targets
+
+
+rule all:
+    """
+    Collect all target files for the enabled pipeline steps
+    """
+    input:
+        get_targets()

@@ -167,7 +167,9 @@ def generate_summary_section(session_state: dict) -> str:
     '''
 
     # Count matrix info
-    counts = session_state.get('count_matrix') or session_state.get('annotated_counts')
+    counts = session_state.get('count_matrix')
+    if counts is None:
+        counts = session_state.get('annotated_counts')
     if counts is not None:
         sample_cols = counts.select_dtypes(include=[np.number]).columns.tolist()
         html += f'''

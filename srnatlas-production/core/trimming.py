@@ -1,0 +1,337 @@
+"""
+Core trimming module for sRNAtlas
+Provides pure business logic for adapter trimming using Cutadapt
+No Streamlit dependencies - uses only standard library, subprocess, pathlib, typing, logging, pandas
+"""
+
+import subprocess
+import re
+import logging
+from pathlib import Path
+from typing import List, Dict, Optional, Tuple, Callable
+import pandas as pd
+
+logger = logging.getLogger(__name__)
+
+
+def check_cutadapt_installed() -> Tuple[bool, str]:
+    """
+    Check if cutadapt is installed and get version.
+
+    Returns:
+        Tuple[bool, str]: (installed, version_string)
+            - installed: True if cutadapt is available, False otherwise
+            - version_string: Version number if installed, error message if not
+    """
+    try:
+        result = subprocess.run(
+            ['cutadapt', '--version'],
+            capture_output=True,
+            text=True
+        )
+        if result.returncode == 0:
+            version = result.stdout.strip()
+            return True, version
+        return False, "Not found"
+    except FileNotFoundError:
+        return False, "Not installed"
+
+
+def parse_cutadapt_output(stderr: str) -> Dict:
+    """
+    Parse cutadapt stderr output for statistics.
+
+    Args:
+        stderr: The stderr output from cutadapt command
+
+    Returns:
+        Dict with keys:
+            - total_reads: Total reads processed
+            - reads_with_adapter: Reads containing adapter
+            - reads_written: Reads passing all filters
+            - reads_too_short: Reads discarded for being too short
+            - reads_too_long: Reads discarded for being too long
+            - total_bp_input: Total basepairs in input
+            - total_bp_output: Total basepairs in output
+            - adapter_trimmed_bp: Basepairs trimmed from adapters
+            - quality_trimmed_bp: Basepairs trimmed for quality
+            - adapter_rate: Percentage of reads with adapters
+            - pass_rate: Percentage of reads passing filters
+    """
+    stats = {
+        'total_reads': 0,
+        'reads_with_adapter': 0,
+        'reads_written': 0,
+        'reads_too_short': 0,
+        'reads_too_long': 0,
+        'total_bp_input': 0,
+        'total_bp_output': 0,
+        'adapter_trimmed_bp': 0,
+        'quality_trimmed_bp': 0
+    }
+
+    # Parse statistics from cutadapt output
+    patterns = {
+        'total_reads': r'Total reads processed:\s+([\d,]+)',
+        'reads_with_adapter': r'Reads with adapters:\s+([\d,]+)',
+        'reads_written': r'Reads written \(passing filters\):\s+([\d,]+)',
+        'reads_too_short': r'Reads that were too short:\s+([\d,]+)',
+        'reads_too_long': r'Reads that were too long:\s+([\d,]+)',
+        'total_bp_input': r'Total basepairs processed:\s+([\d,]+)',
+        'total_bp_output': r'Total written \(filtered\):\s+([\d,]+)',
+    }
+
+    for key, pattern in patterns.items():
+        match = re.search(pattern, stderr)
+        if match:
+            stats[key] = int(match.group(1).replace(',', ''))
+
+    # Calculate percentages
+    if stats['total_reads'] > 0:
+        stats['adapter_rate'] = 100 * stats['reads_with_adapter'] / stats['total_reads']
+        stats['pass_rate'] = 100 * stats['reads_written'] / stats['total_reads']
+    else:
+        stats['adapter_rate'] = 0.0
+        stats['pass_rate'] = 0.0
+
+    return stats
+
+
+def run_cutadapt(
+    input_file: Path,
+    output_file: Path,
+    adapter_3: str,
+    adapter_5: Optional[str] = None,
+    min_length: int = 18,
+    max_length: int = 35,
+    quality_cutoff: int = 20,
+    trim_n: bool = True,
+    discard_untrimmed: bool = False,
+    cores: int = 4,
+    error_rate: float = 0.1
+) -> Dict:
+    """
+    Execute cutadapt on a single FASTQ file.
+
+    Args:
+        input_file: Input FASTQ file path
+        output_file: Output trimmed FASTQ file path
+        adapter_3: 3' adapter sequence
+        adapter_5: Optional 5' adapter sequence
+        min_length: Minimum read length after trimming (default: 18)
+        max_length: Maximum read length after trimming (default: 35)
+        quality_cutoff: Quality score cutoff for trimming (default: 20)
+        trim_n: Whether to trim N bases from ends (default: True)
+        discard_untrimmed: Whether to discard reads without adapters (default: False)
+        cores: Number of CPU cores to use (default: 4)
+        error_rate: Maximum error rate for adapter matching (default: 0.1)
+
+    Returns:
+        Dict with keys:
+            - status: 'success' or 'error'
+            - total_reads: (if success) Total reads processed
+            - reads_with_adapter: (if success) Reads containing adapter
+            - reads_written: (if success) Reads passing all filters
+            - reads_too_short: (if success) Reads discarded for being too short
+            - reads_too_long: (if success) Reads discarded for being too long
+            - adapter_rate: (if success) Percentage of reads with adapters
+            - pass_rate: (if success) Percentage of reads passing filters
+            - output_file: (if success) Output file path
+            - error: (if error) Error message
+    """
+    # Validate parameters
+    if min_length > max_length:
+        return {
+            'status': 'error',
+            'error': f'min_length ({min_length}) cannot exceed max_length ({max_length})'
+        }
+
+    if not adapter_3:
+        return {
+            'status': 'error',
+            'error': 'No 3\' adapter sequence provided'
+        }
+
+    # Build cutadapt command
+    cmd = [
+        'cutadapt',
+        '-a', adapter_3,  # 3' adapter
+        '-m', str(min_length),  # Minimum length
+        '-M', str(max_length),  # Maximum length
+        '-q', str(quality_cutoff),  # Quality cutoff
+        '-e', str(error_rate),  # Error rate
+        '-j', str(cores),  # Cores
+        '-o', str(output_file),  # Output
+    ]
+
+    # Optional parameters
+    if adapter_5:
+        cmd.extend(['-g', adapter_5])  # 5' adapter
+
+    if trim_n:
+        cmd.append('--trim-n')
+
+    if discard_untrimmed:
+        cmd.append('--discard-untrimmed')
+
+    # Add input file
+    cmd.append(str(input_file))
+
+    try:
+        # Verify input file exists and has content
+        if not input_file.exists():
+            return {
+                'status': 'error',
+                'error': f'Input file not found: {input_file}'
+            }
+
+        file_size = input_file.stat().st_size
+        if file_size == 0:
+            return {
+                'status': 'error',
+                'error': f'Input file is empty: {input_file}'
+            }
+
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=3600  # 1 hour timeout
+        )
+
+        if result.returncode != 0:
+            return {
+                'status': 'error',
+                'error': result.stderr or result.stdout or 'Unknown error'
+            }
+
+        # Parse cutadapt output (cutadapt reports to stderr)
+        # Try stderr first, then stdout (some versions differ)
+        output_text = result.stderr if result.stderr else result.stdout
+        stats = parse_cutadapt_output(output_text)
+
+        # If no reads parsed, store raw output for debugging
+        if stats['total_reads'] == 0:
+            stats['debug_stderr'] = result.stderr[:1000] if result.stderr else 'No stderr output'
+            stats['debug_stdout'] = result.stdout[:1000] if result.stdout else 'No stdout output'
+            stats['input_file_size'] = file_size
+            stats['debug_cmd'] = ' '.join(cmd)
+
+        stats['status'] = 'success'
+        stats['output_file'] = str(output_file)
+
+        logger.info(f"Successfully trimmed {input_file.name}: {stats['reads_written']} reads passed filters")
+
+        return stats
+
+    except subprocess.TimeoutExpired:
+        return {
+            'status': 'error',
+            'error': 'Trimming timed out (>1 hour)'
+        }
+    except Exception as e:
+        logger.error(f"Error trimming {input_file.name}: {str(e)}")
+        return {
+            'status': 'error',
+            'error': str(e)
+        }
+
+
+def batch_trim_files(
+    input_files: List[Path],
+    output_dir: Path,
+    adapter_3: str,
+    adapter_5: Optional[str] = None,
+    min_length: int = 18,
+    max_length: int = 35,
+    quality_cutoff: int = 20,
+    cores: int = 4,
+    progress_callback: Optional[Callable] = None
+) -> Tuple[List[Path], pd.DataFrame]:
+    """
+    Trim multiple FASTQ files in batch.
+
+    Args:
+        input_files: List of input FASTQ file paths
+        output_dir: Output directory for trimmed files
+        adapter_3: 3' adapter sequence
+        adapter_5: Optional 5' adapter sequence
+        min_length: Minimum read length (default: 18)
+        max_length: Maximum read length (default: 35)
+        quality_cutoff: Quality cutoff (default: 20)
+        cores: Number of CPU cores (default: 4)
+        progress_callback: Optional callable(progress: float, message: str) for progress updates
+
+    Returns:
+        Tuple of:
+            - List[Path]: Output file paths that passed trimming and have content
+            - pd.DataFrame: Statistics dataframe with columns:
+                - sample: Sample name (from input filename)
+                - total_reads: Total reads processed
+                - reads_with_adapter: Reads containing adapter
+                - reads_written: Reads passing filters
+                - reads_too_short: Reads too short
+                - adapter_rate: Percentage with adapters
+                - pass_rate: Percentage passing filters
+                - status: 'success' or 'error'
+                - output_file: Output file path (if success)
+                - output_size: Output file size in bytes (if success)
+                - warning: Warning message if any (if success but issue occurred)
+                - error: Error message (if error)
+    """
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    output_files = []
+    all_stats = []
+
+    for i, input_file in enumerate(input_files):
+        # Call progress callback if provided
+        if progress_callback:
+            try:
+                progress_callback(i / len(input_files), f"Trimming {input_file.name}...")
+            except Exception:
+                pass  # Don't let callback failure stop processing
+
+        # Generate output filename
+        stem = input_file.stem
+        if stem.endswith('.fastq'):
+            stem = stem[:-6]
+        elif stem.endswith('.fq'):
+            stem = stem[:-3]
+
+        output_file = output_dir / f"{stem}_trimmed.fastq.gz"
+
+        # Run cutadapt
+        stats = run_cutadapt(
+            input_file=input_file,
+            output_file=output_file,
+            adapter_3=adapter_3,
+            adapter_5=adapter_5,
+            min_length=min_length,
+            max_length=max_length,
+            quality_cutoff=quality_cutoff,
+            cores=cores
+        )
+
+        stats['sample'] = input_file.stem
+
+        # Check if output file was created and has content
+        if stats['status'] == 'success':
+            if output_file.exists():
+                output_size = output_file.stat().st_size
+                stats['output_size'] = output_size
+                if output_size > 0:
+                    output_files.append(output_file)
+                else:
+                    stats['warning'] = 'Output file is empty'
+            else:
+                stats['warning'] = 'Output file not created'
+
+        all_stats.append(stats)
+
+    # Create statistics dataframe
+    stats_df = pd.DataFrame(all_stats)
+
+    logger.info(f"Batch trimming complete: {len(output_files)}/{len(input_files)} files passed")
+
+    return output_files, stats_df

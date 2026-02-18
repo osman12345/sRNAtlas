@@ -1,0 +1,61 @@
+# Version control
+.git
+.gitignore
+
+# Python
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+.Python
+*.egg-info
+*.egg
+dist
+build
+.eggs
+
+# Virtual environments
+.venv
+venv
+env
+
+# IDE
+.vscode
+.idea
+*.swp
+*.swo
+
+# Testing
+.pytest_cache
+.coverage
+htmlcov
+.tox
+.mypy_cache
+
+# Docker
+docker-compose*.yml
+.dockerignore
+
+# Data (mounted as volumes, not baked into images)
+data/
+*.db
+
+# Environment files (secrets)
+.env
+.env.local
+.env.production
+
+# Documentation (not needed in containers)
+*.md
+docs/
+LICENSE
+
+# Tests (not needed in production images)
+tests/
+
+# Dev config
+.flake8
+.black
+pyproject.toml
+setup.cfg
+Makefile

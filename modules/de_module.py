@@ -373,7 +373,9 @@ def render_de_setup():
 
     # Count matrix
     st.markdown("### 📊 Count Matrix")
-    counts = st.session_state.get('annotated_counts') or st.session_state.get('count_matrix')
+    counts = st.session_state.get('annotated_counts')
+    if counts is None:
+        counts = st.session_state.get('count_matrix')
 
     if counts is not None:
         st.success(f"✅ Count matrix loaded: {counts.shape[0]} features × {counts.shape[1]} columns")
@@ -443,7 +445,9 @@ def render_run_de():
     st.subheader("Run Differential Expression Analysis")
 
     # Check data
-    counts = st.session_state.get('annotated_counts') or st.session_state.get('count_matrix')
+    counts = st.session_state.get('annotated_counts')
+    if counts is None:
+        counts = st.session_state.get('count_matrix')
     metadata = st.session_state.get('sample_metadata')
 
     if counts is None:

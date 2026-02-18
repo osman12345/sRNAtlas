@@ -1,0 +1,92 @@
+# =============================================================================
+# sRNAtlas Celery Worker — Production Multi-Stage Build
+# =============================================================================
+# Stage 1: Build Python dependencies
+# Stage 2: Production runtime with bioinformatics tools
+# =============================================================================
+
+# --------------- Stage 1: Builder ---------------
+FROM python:3.11-slim AS builder
+
+WORKDIR /build
+
+# Install build-time dependencies
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    libpq-dev \
+    zlib1g-dev \
+    libbz2-dev \
+    liblzma-dev \
+    libncurses5-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copy and install Python dependencies
+COPY requirements.txt .
+RUN pip install --no-cache-dir --prefix=/install -r requirements.txt
+
+
+# --------------- Stage 2: Production ---------------
+FROM python:3.11-slim AS production
+
+# Labels
+LABEL maintainer="sRNAtlas Team"
+LABEL description="sRNAtlas Celery Worker (Snakemake pipeline executor)"
+LABEL version="2.0.0"
+
+# Environment variables
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app \
+    # Celery tuning
+    CELERY_CONCURRENCY=2 \
+    CELERY_LOG_LEVEL=info \
+    CELERY_MAX_TASKS_PER_CHILD=50
+
+WORKDIR /app
+
+# Install runtime system dependencies + bioinformatics tools
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libpq5 \
+    curl \
+    tini \
+    samtools \
+    bowtie2 \
+    bedtools \
+    pigz \
+    graphviz \
+    procps \
+    && rm -rf /var/lib/apt/lists/*
+
+# Create non-root user
+RUN groupadd --gid 1000 srnatlas && \
+    useradd --uid 1000 --gid srnatlas --shell /bin/bash --create-home srnatlas
+
+# Copy Python packages from builder stage
+COPY --from=builder /install /usr/local
+
+# Copy application code
+COPY config.py ./config.py
+COPY api/ ./api/
+COPY workers/ ./workers/
+COPY core/ ./core/
+COPY pipeline/ ./pipeline/
+
+# Create data directories with proper ownership
+RUN mkdir -p /app/data/jobs /app/logs && \
+    chown -R srnatlas:srnatlas /app
+
+# Switch to non-root user
+USER srnatlas
+
+# Use tini as init process for proper signal handling (critical for Snakemake subprocesses)
+ENTRYPOINT ["tini", "-g", "--"]
+
+# Production: Celery worker with configurable concurrency
+CMD ["sh", "-c", \
+    "celery -A workers.celery_app worker \
+    --loglevel=${CELERY_LOG_LEVEL} \
+    --concurrency=${CELERY_CONCURRENCY} \
+    --max-tasks-per-child=${CELERY_MAX_TASKS_PER_CHILD} \
+    --without-heartbeat \
+    --without-mingle \
+    --without-gossip"]

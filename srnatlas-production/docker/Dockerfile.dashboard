@@ -1,0 +1,82 @@
+# =============================================================================
+# sRNAtlas Dashboard — Production Multi-Stage Build
+# =============================================================================
+# Stage 1: Build Python dependencies
+# Stage 2: Production runtime (lightweight)
+# =============================================================================
+
+# --------------- Stage 1: Builder ---------------
+FROM python:3.11-slim AS builder
+
+WORKDIR /build
+
+# Install build-time dependencies
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copy and install Python dependencies
+COPY requirements.txt .
+RUN pip install --no-cache-dir --prefix=/install -r requirements.txt
+
+
+# --------------- Stage 2: Production ---------------
+FROM python:3.11-slim AS production
+
+# Labels
+LABEL maintainer="sRNAtlas Team"
+LABEL description="sRNAtlas Dash Analytics Dashboard"
+LABEL version="2.0.0"
+
+# Environment variables
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app \
+    # Dashboard settings
+    SRNATLAS_API_URL=http://api:8000 \
+    DASH_DEBUG=false
+
+WORKDIR /app
+
+# Install runtime system dependencies
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    tini \
+    && rm -rf /var/lib/apt/lists/*
+
+# Create non-root user
+RUN groupadd --gid 1000 srnatlas && \
+    useradd --uid 1000 --gid srnatlas --shell /bin/bash --create-home srnatlas
+
+# Copy Python packages from builder stage
+COPY --from=builder /install /usr/local
+
+# Copy application code
+COPY config.py ./config.py
+COPY dashboard/ ./dashboard/
+
+# Create log directory with proper ownership
+RUN mkdir -p /app/logs && \
+    chown -R srnatlas:srnatlas /app
+
+# Switch to non-root user
+USER srnatlas
+
+# Expose dashboard port
+EXPOSE 8050
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 \
+    CMD curl -f http://localhost:8050 || exit 1
+
+# Use tini as init process
+ENTRYPOINT ["tini", "--"]
+
+# Production: Gunicorn serving Dash app
+CMD ["gunicorn", "dashboard.app:server", \
+    "--bind", "0.0.0.0:8050", \
+    "--workers", "2", \
+    "--timeout", "60", \
+    "--access-logfile", "-", \
+    "--error-logfile", "-", \
+    "--log-level", "info"]

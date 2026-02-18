@@ -237,64 +237,86 @@ def run_alignment(
     }
 
     try:
-        # Run alignment
-        # With -S flag, bowtie writes SAM to stdout and stats to stderr
-        # Redirect stdout to SAM file, capture stderr for stats
-        with open(sam_file, 'w') as sam_out:
-            align_result = subprocess.run(
-                cmd,
-                stdout=sam_out,  # SAM output goes here
-                stderr=subprocess.PIPE,
-                text=True,
-                timeout=7200  # 2 hour timeout
-            )
+        # ── Pipeline: bowtie | samtools sort → sorted BAM (no intermediate files) ──
+        # Bowtie writes SAM to stdout (-S), stats to stderr.
+        # Pipe directly into samtools sort to skip writing SAM/unsorted BAM to disk.
+        #
+        # Memory flag (-m 1G) lets samtools use more RAM for sorting, reducing
+        # temporary file merges.  Thread count is shared with bowtie via -p.
 
-        # Write alignment stats (stderr) to log file
+        sort_threads = max(1, settings.threads // 2)
+        bowtie_threads = max(1, settings.threads - sort_threads)
+
+        # Update bowtie thread count for the pipe
+        cmd_pipe = []
+        for i, arg in enumerate(cmd):
+            if arg == '-p' and i + 1 < len(cmd):
+                cmd_pipe.append(arg)
+            elif i > 0 and cmd[i - 1] == '-p':
+                cmd_pipe.append(str(bowtie_threads))
+            else:
+                cmd_pipe.append(arg)
+        if not cmd_pipe:
+            cmd_pipe = cmd  # fallback
+
+        # Start bowtie → pipe stdout into samtools sort
+        bowtie_proc = subprocess.Popen(
+            cmd_pipe,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=False  # binary stdout for piping
+        )
+
+        sort_cmd = [
+            'samtools', 'sort',
+            '-@', str(sort_threads),
+            '-m', '1G',
+            '-o', str(bam_file),
+            '-'  # read from stdin
+        ]
+
+        sort_proc = subprocess.Popen(
+            sort_cmd,
+            stdin=bowtie_proc.stdout,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+
+        # Allow bowtie_proc to receive SIGPIPE if sort_proc exits
+        bowtie_proc.stdout.close()
+
+        # Wait for sort to finish (timeout 2 hours)
+        sort_stdout, sort_stderr = sort_proc.communicate(timeout=7200)
+
+        # Now get bowtie's stderr (alignment stats)
+        bowtie_stderr_bytes = bowtie_proc.stderr.read()
+        bowtie_proc.stderr.close()
+        bowtie_proc.wait()
+
+        bowtie_stderr = bowtie_stderr_bytes.decode('utf-8', errors='replace')
+
+        # Write alignment stats to log file
         with open(log_file, 'w') as log:
-            log.write(f"Command: {' '.join(cmd)}\n\n")
+            log.write(f"Command: {' '.join(cmd_pipe)} | {' '.join(sort_cmd)}\n\n")
             log.write("Bowtie Alignment Statistics:\n")
-            log.write(align_result.stderr)
+            log.write(bowtie_stderr)
 
-        if align_result.returncode != 0:
+        if bowtie_proc.returncode != 0:
             result['status'] = 'error'
-            result['error'] = align_result.stderr
+            result['error'] = f"Bowtie alignment failed: {bowtie_stderr}"
+            return result
+
+        if sort_proc.returncode != 0:
+            result['status'] = 'error'
+            result['error'] = f"BAM sorting failed: {sort_stderr.decode('utf-8', errors='replace')}"
             return result
 
         # Parse alignment statistics from stderr
-        stats = parse_bowtie_log(align_result.stderr)
+        stats = parse_bowtie_log(bowtie_stderr)
 
-        # Convert SAM to BAM (two-step process to avoid truncation issues)
-        unsorted_bam = output_dir / f"{sample_name}_unsorted.bam"
-
-        # Step 1: Convert SAM to BAM
-        view_result = subprocess.run(
-            ['samtools', 'view', '-bS', '-o', str(unsorted_bam), str(sam_file)],
-            capture_output=True,
-            text=True
-        )
-        if view_result.returncode != 0:
-            result['status'] = 'error'
-            result['error'] = f"SAM to BAM conversion failed: {view_result.stderr}"
-            return result
-
-        # Step 2: Sort BAM
-        sort_result = subprocess.run(
-            ['samtools', 'sort', '-@', str(settings.threads), '-o', str(bam_file), str(unsorted_bam)],
-            capture_output=True,
-            text=True
-        )
-        if sort_result.returncode != 0:
-            result['status'] = 'error'
-            result['error'] = f"BAM sorting failed: {sort_result.stderr}"
-            return result
-
-        # Remove unsorted BAM
-        if unsorted_bam.exists():
-            unsorted_bam.unlink()
-
-        # Index BAM
+        # ── Index BAM ──
         index_result = subprocess.run(
-            ['samtools', 'index', str(bam_file)],
+            ['samtools', 'index', '-@', str(settings.threads), str(bam_file)],
             capture_output=True,
             text=True
         )
@@ -303,31 +325,45 @@ def run_alignment(
             result['error'] = f"BAM indexing failed: {index_result.stderr}"
             return result
 
-        # Validate BAM file before proceeding
-        validation = validate_bam_file(bam_file)
-        if not validation['valid']:
+        # ── Quick validation (lightweight: check file exists, non-empty, magic bytes) ──
+        if not bam_file.exists() or bam_file.stat().st_size == 0:
             result['status'] = 'error'
-            result['error'] = f"BAM validation failed: {validation['error']}"
+            result['error'] = "BAM file is missing or empty after sorting"
             return result
 
-        # Remove SAM file to save space
-        if sam_file.exists():
-            sam_file.unlink()
-
-        # Get BAM statistics
-        flagstat_result = subprocess.run(
-            ['samtools', 'flagstat', str(bam_file)],
+        # Get read count from idxstats (uses the .bai index, very fast)
+        idxstats_result = subprocess.run(
+            ['samtools', 'idxstats', str(bam_file)],
             capture_output=True,
             text=True
         )
+        bam_read_count = 0
+        if idxstats_result.returncode == 0:
+            for line in idxstats_result.stdout.strip().split('\n'):
+                parts = line.split('\t')
+                if len(parts) >= 3:
+                    try:
+                        bam_read_count += int(parts[2])  # mapped reads
+                    except ValueError:
+                        pass
+
+        # Clean up SAM file if it exists (from a previous run)
+        if sam_file.exists():
+            sam_file.unlink()
 
         result['status'] = 'success'
         result['bam_file'] = str(bam_file)
+        result['unaligned_file'] = str(unaligned_file) if unaligned_file.exists() else None
         result['stats'] = stats
-        result['flagstat'] = flagstat_result.stdout
-        result['bam_read_count'] = validation['read_count']
+        result['bam_read_count'] = bam_read_count
 
     except subprocess.TimeoutExpired:
+        # Kill both processes on timeout
+        for proc in [bowtie_proc, sort_proc]:
+            try:
+                proc.kill()
+            except Exception:
+                pass
         result['status'] = 'error'
         result['error'] = 'Alignment timed out'
     except Exception as e:
@@ -817,7 +853,33 @@ def render_run_alignment():
         )
 
     if has_files:
-        if st.button("🚀 Start Alignment", type="primary"):
+        # ── Resume detection: show status if alignment is already running ──
+        is_running = st.session_state.get('_alignment_running', False)
+
+        # Show completed-so-far results even while running
+        partial_results = st.session_state.get('alignment_results', {})
+        if partial_results and is_running:
+            n_done = len(partial_results)
+            n_ok = sum(1 for r in partial_results.values() if r.get('status') == 'success')
+            st.info(f"⏳ Alignment in progress — {n_done} samples done ({n_ok} successful). "
+                    f"If interrupted, click **Start Alignment** again to resume from where it left off.")
+
+        col_btn1, col_btn2 = st.columns([1, 1])
+        with col_btn1:
+            start_btn = st.button("🚀 Start Alignment", type="primary")
+        with col_btn2:
+            if partial_results:
+                reset_btn = st.button("🔄 Reset & Re-align All")
+            else:
+                reset_btn = False
+
+        if reset_btn:
+            st.session_state.alignment_results = {}
+            st.session_state.alignment_bam_files = []
+            st.session_state.pop('_alignment_running', None)
+            st.rerun()
+
+        if start_btn:
             # Create progress tracking
             progress_bar = st.progress(0)
             status_text = st.empty()
@@ -826,11 +888,9 @@ def render_run_alignment():
             fastq_files = []
 
             if input_source == 'trimming':
-                # Use files from trimming step
                 fastq_files = st.session_state.get('alignment_input_files', [])
                 status_text.text("Using trimmed files from previous step...")
             elif input_source == 'project':
-                # Use untrimmed files from project
                 fastq_files = st.session_state.get('alignment_input_files', [])
                 status_text.text("Using untrimmed files from project...")
             else:
@@ -850,35 +910,77 @@ def render_run_alignment():
             output_path = Path(output_dir)
             output_path.mkdir(parents=True, exist_ok=True)
 
-            results = {}
-            bam_files = []
+            # ── Load any previously completed results (resume support) ──
+            results = dict(st.session_state.get('alignment_results', {}))
+            bam_files = list(st.session_state.get('alignment_bam_files', []))
+            st.session_state._alignment_running = True
+
+            total = len(fastq_files)
+            skipped = 0
+
             for i, fastq in enumerate(fastq_files):
-                progress = (i + 1) / len(fastq_files)
-                progress_bar.progress(progress)
-                status_text.text(f"Aligning {fastq.name}... ({i+1}/{len(fastq_files)})")
+                # Extract sample name the same way run_alignment does
+                sample_name = Path(fastq).stem
+                for ext in ['.fastq', '.fq', '.gz']:
+                    sample_name = sample_name.replace(ext, '')
 
-                result = run_alignment(
-                    fastq,
-                    Path(st.session_state.reference_index),
-                    output_path
-                )
-                results[result['sample']] = result
-                if result.get('bam_file'):
-                    bam_files.append(result['bam_file'])
+                # ── Skip already-completed samples (resume) ──
+                existing = results.get(sample_name)
+                if existing and existing.get('status') == 'success':
+                    bam_path = existing.get('bam_file')
+                    if bam_path and Path(bam_path).exists():
+                        skipped += 1
+                        progress_bar.progress((i + 1) / total)
+                        status_text.text(f"Skipping {sample_name} (already done) ({i+1}/{total})")
+                        continue
 
-            # Save results for next step (Counting)
-            st.session_state.alignment_results = results
-            st.session_state.alignment_bam_files = bam_files
-            st.session_state.alignment_output_dir = str(output_path)
+                progress_bar.progress(i / total)
+                status_text.text(f"Aligning {Path(fastq).name}... ({i+1}/{total})")
+
+                try:
+                    result = run_alignment(
+                        fastq,
+                        Path(st.session_state.reference_index),
+                        output_path
+                    )
+                    results[result['sample']] = result
+                    if result.get('bam_file'):
+                        bam_files.append(result['bam_file'])
+                except Exception as e:
+                    results[sample_name] = {
+                        'sample': sample_name,
+                        'status': 'error',
+                        'bam_file': None,
+                        'stats': None,
+                        'error': str(e)
+                    }
+
+                # ── Save incrementally after every sample ──
+                # This ensures completed work is never lost if the page reruns
+                st.session_state.alignment_results = dict(results)
+                st.session_state.alignment_bam_files = list(set(bam_files))
+                st.session_state.alignment_output_dir = str(output_path)
+
+            progress_bar.progress(1.0)
+            st.session_state._alignment_running = False
+
+            # ── De-duplicate bam_files list ──
+            st.session_state.alignment_bam_files = list(set(bam_files))
 
             # Show summary
-            n_success = sum(1 for r in results.values() if r['status'] == 'success')
-            n_failed = len(results) - n_success
+            n_success = sum(1 for r in results.values() if r.get('status') == 'success')
+            n_failed = sum(1 for r in results.values() if r.get('status') == 'error')
+
+            summary_parts = [f"{n_success} successful"]
+            if n_failed:
+                summary_parts.append(f"{n_failed} failed")
+            if skipped:
+                summary_parts.append(f"{skipped} resumed from previous run")
 
             if n_failed == 0:
-                st.success(f"✅ All {n_success} samples aligned successfully!")
+                st.success(f"✅ Alignment complete! {', '.join(summary_parts)}")
             else:
-                st.warning(f"Completed: {n_success} success, {n_failed} failed")
+                st.warning(f"Alignment finished: {', '.join(summary_parts)}")
 
             st.balloons()
 

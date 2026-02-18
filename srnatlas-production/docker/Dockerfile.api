@@ -1,0 +1,95 @@
+# =============================================================================
+# sRNAtlas API Server — Production Multi-Stage Build
+# =============================================================================
+# Stage 1: Build dependencies
+# Stage 2: Production runtime (minimal image)
+# =============================================================================
+
+# --------------- Stage 1: Builder ---------------
+FROM python:3.11-slim AS builder
+
+WORKDIR /build
+
+# Install build-time system dependencies
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    libpq-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copy and install Python dependencies
+COPY requirements.txt .
+RUN pip install --no-cache-dir --prefix=/install -r requirements.txt
+
+
+# --------------- Stage 2: Production ---------------
+FROM python:3.11-slim AS production
+
+# Labels
+LABEL maintainer="sRNAtlas Team"
+LABEL description="sRNAtlas FastAPI REST API Server"
+LABEL version="2.0.0"
+
+# Environment variables
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app \
+    # Gunicorn tuning
+    GUNICORN_WORKERS=4 \
+    GUNICORN_TIMEOUT=120 \
+    GUNICORN_KEEPALIVE=5 \
+    GUNICORN_MAX_REQUESTS=1000 \
+    GUNICORN_MAX_REQUESTS_JITTER=50
+
+WORKDIR /app
+
+# Install runtime-only system dependencies (no build tools)
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libpq5 \
+    curl \
+    tini \
+    && rm -rf /var/lib/apt/lists/*
+
+# Create non-root user
+RUN groupadd --gid 1000 srnatlas && \
+    useradd --uid 1000 --gid srnatlas --shell /bin/bash --create-home srnatlas
+
+# Copy Python packages from builder stage
+COPY --from=builder /install /usr/local
+
+# Copy application code
+COPY config.py ./config.py
+COPY api/ ./api/
+COPY workers/ ./workers/
+COPY alembic/ ./alembic/
+COPY alembic.ini ./alembic.ini
+
+# Create data directories with proper ownership
+RUN mkdir -p /app/data/jobs /app/logs && \
+    chown -R srnatlas:srnatlas /app
+
+# Switch to non-root user
+USER srnatlas
+
+# Expose API port
+EXPOSE 8000
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 \
+    CMD curl -f http://localhost:8000/health || exit 1
+
+# Use tini as init process for proper signal handling
+ENTRYPOINT ["tini", "--"]
+
+# Production: Gunicorn with Uvicorn workers
+CMD ["sh", "-c", \
+    "gunicorn api.main:app \
+    --worker-class uvicorn.workers.UvicornWorker \
+    --bind 0.0.0.0:8000 \
+    --workers ${GUNICORN_WORKERS} \
+    --timeout ${GUNICORN_TIMEOUT} \
+    --keep-alive ${GUNICORN_KEEPALIVE} \
+    --max-requests ${GUNICORN_MAX_REQUESTS} \
+    --max-requests-jitter ${GUNICORN_MAX_REQUESTS_JITTER} \
+    --access-logfile - \
+    --error-logfile - \
+    --log-level info"]

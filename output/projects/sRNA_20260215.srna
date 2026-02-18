@@ -1,0 +1,14 @@
+{
+  "version": "1.0",
+  "created_at": "2026-02-15T22:53:12.889748",
+  "data": {
+    "project_name": "sRNA",
+    "project_description": ""
+  },
+  "metadata": {
+    "project_name": "sRNA",
+    "project_description": "",
+    "saved_at": "2026-02-15T22:53:12.889840",
+    "tool_version": "BETA"
+  }
+}

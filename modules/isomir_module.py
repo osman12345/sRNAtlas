@@ -72,21 +72,70 @@ def render_input_tab():
     
     with col1:
         st.markdown("#### Aligned BAM Files")
-        
-        # Check for BAM files from alignment
-        if 'alignment_results' in st.session_state and st.session_state.alignment_results:
-            bam_files = []
-            for result in st.session_state.alignment_results:
-                if 'bam_file' in result and Path(result['bam_file']).exists():
+
+        # Check for BAM files from alignment results
+        # alignment_results is a dict {sample_name: result_dict}, so iterate .values()
+        bam_files = []
+        alignment_results = st.session_state.get('alignment_results')
+        if alignment_results:
+            results_iter = alignment_results.values() if isinstance(alignment_results, dict) else alignment_results
+            for result in results_iter:
+                if isinstance(result, dict) and result.get('bam_file') and Path(result['bam_file']).exists():
                     bam_files.append(result['bam_file'])
-            
-            if bam_files:
-                st.success(f"Found {len(bam_files)} BAM files from alignment")
-                use_bam = st.checkbox("Use BAM files from alignment", value=True)
-                if use_bam:
-                    st.session_state.isomir_bam_files = bam_files
+
+        # Fallback: also check alignment_bam_files session key
+        if not bam_files:
+            bam_files = st.session_state.get('alignment_bam_files', [])
+            bam_files = [f for f in bam_files if Path(f).exists()]
+
+        # Fallback: scan alignment output directory for sorted BAM files
+        if not bam_files:
+            output_dir = st.session_state.get('alignment_output_dir') or st.session_state.get('output_dir')
+            if output_dir:
+                align_dir = Path(output_dir)
+                # If output_dir is a parent (e.g. ./output), check alignment subfolder
+                if (align_dir / "alignment").exists():
+                    align_dir = align_dir / "alignment"
+                if align_dir.exists():
+                    found = sorted(align_dir.glob("*_sorted.bam"))
+                    bam_files = [str(f) for f in found if f.stat().st_size > 0]
+
+        if bam_files:
+            st.success(f"Found {len(bam_files)} BAM files")
+            for bf in bam_files:
+                st.caption(f"  • {Path(bf).name}")
+            use_bam = st.checkbox("Use BAM files from alignment", value=True)
+            if use_bam:
+                st.session_state.isomir_bam_files = bam_files
         else:
-            st.info("Run alignment first to generate BAM files")
+            st.info("No BAM files detected from alignment step.")
+
+        # Manual path input
+        st.markdown("**Or enter path to BAM files:**")
+        manual_bam_path = st.text_input(
+            "Directory or BAM file path",
+            placeholder="/path/to/output/alignment/",
+            key="isomir_manual_bam_path"
+        )
+        if manual_bam_path:
+            manual_bam_path = Path(manual_bam_path)
+            if manual_bam_path.is_file() and manual_bam_path.exists() and manual_bam_path.suffix == '.bam':
+                st.session_state.isomir_bam_files = [str(manual_bam_path)]
+                st.success(f"✅ 1 BAM file loaded: {manual_bam_path.name}")
+            elif manual_bam_path.is_dir() and manual_bam_path.exists():
+                found = sorted(manual_bam_path.glob("*_sorted.bam"))
+                if not found:
+                    found = sorted(manual_bam_path.glob("*.bam"))
+                found = [f for f in found if f.stat().st_size > 0]
+                if found:
+                    st.session_state.isomir_bam_files = [str(f) for f in found]
+                    st.success(f"✅ {len(found)} BAM file(s) found")
+                    for f in found:
+                        st.caption(f"  • {f.name}")
+                else:
+                    st.warning("No BAM files found in that directory.")
+            else:
+                st.error("Path does not exist or is not a BAM file.")
     
     with col2:
         st.markdown("#### Reference miRNAs")
@@ -626,7 +675,9 @@ def render_arm_switching_tab():
     """)
 
     # Check for required data
-    count_matrix = st.session_state.get('count_matrix') or st.session_state.get('annotated_counts')
+    count_matrix = st.session_state.get('count_matrix')
+    if count_matrix is None:
+        count_matrix = st.session_state.get('annotated_counts')
     metadata = st.session_state.get('sample_metadata')
 
     if count_matrix is None:
