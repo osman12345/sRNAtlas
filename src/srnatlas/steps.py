@@ -1,0 +1,130 @@
+"""Pipeline steps: files in, files out. Any failure raises."""
+
+import json
+import platform
+import subprocess
+from importlib.metadata import version
+from pathlib import Path
+from typing import Any, Dict, List
+
+import pandas as pd
+from Bio import SeqIO
+
+from .config import load_samples
+from .core.alignment import build_bowtie_index, run_alignment
+from .core.counting import count_reads_from_bam, filter_low_counts
+from .core.differential import run_pydeseq2_analysis
+from .core.isomirs import (
+    ISOMIR_KEYS, analyze_arm_switching, differential_isomir_usage, isomir_matrix, mirna_matrix,
+)
+from .core.post_align_qc import analyze_bam_basic
+from .core.trimming import run_cutadapt
+
+
+def _check(result: Dict[str, Any], step: str) -> Dict[str, Any]:
+    if result.get("status") != "success":
+        raise RuntimeError(f"{step} failed: {result.get('error')}")
+    return result
+
+
+def _write_json(data: Dict[str, Any], path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2, default=str) + "\n")
+
+
+def trim(config: Dict, sample: str, output: Path, threads: int) -> None:
+    fastq = Path(load_samples(Path(config["samples"])).loc[sample, "fastq"])
+    options = config["trimming"]
+    output.parent.mkdir(parents=True, exist_ok=True)
+    stats = _check(run_cutadapt(
+        fastq, output, options["adapter"],
+        min_length=options["min_length"], max_length=options["max_length"],
+        quality_cutoff=options["quality"], cores=threads,
+        clip_5p=options["clip_5p"], clip_3p=options["clip_3p"],
+    ), "Trimming")
+    _write_json(stats, output.with_name(f"{sample}.json"))
+
+
+def index(config: Dict, prefix: Path, threads: int) -> None:
+    """Build the Bowtie index from a DNA-alphabet copy of the reference."""
+    reference = config["reference"]
+    fasta = prefix.with_suffix(".fa")
+    fasta.parent.mkdir(parents=True, exist_ok=True)
+    seen = set()
+    with open(fasta, "w") as out:
+        for record in SeqIO.parse(reference.get("hairpin") or reference["fasta"], "fasta"):
+            if record.id in seen:
+                raise ValueError(f"Duplicate sequence name in reference: {record.id}")
+            seen.add(record.id)
+            out.write(f">{record.id}\n{str(record.seq).upper().replace('U', 'T')}\n")
+    if not seen:
+        raise ValueError("The reference FASTA contains no sequences")
+    _check(build_bowtie_index(fasta, prefix, threads), "Index")
+
+
+def align(config: Dict, sample: str, fastq: Path, prefix: Path, outdir: Path, threads: int) -> None:
+    result = _check(run_alignment(fastq, prefix, outdir, threads=threads, **config["alignment"]), "Alignment")
+    reads = _check(analyze_bam_basic(Path(result["bam_file"])), "Alignment QC")
+    for per_read_or_reference in ("lengths", "mapq_scores", "references"):
+        reads.pop(per_read_or_reference)
+    _write_json({
+        "sample": sample,
+        "alignment": result["stats"],
+        "reads": reads,
+    }, outdir / f"{sample}_qc.json")
+
+
+def count(config: Dict, bams: Dict[str, Path], outdir: Path) -> None:
+    outdir.mkdir(parents=True, exist_ok=True)
+    reference = config["reference"]
+    if "hairpin" in reference:
+        isomirs = isomir_matrix(bams, Path(reference["hairpin"]), Path(reference["mature"]))
+        isomirs.to_csv(outdir / "isomirs.csv")
+        counts = mirna_matrix(isomirs)
+    else:
+        columns = {s: count_reads_from_bam(Path(b)).iloc[:, 0] for s, b in bams.items()}
+        counts = pd.concat(columns, axis=1).fillna(0.0)
+    counts.index.name = "feature"
+    counts.loc[counts.sum(axis=1).sort_values(ascending=False, kind="stable").index].to_csv(outdir / "counts.csv")
+
+
+def differential(config: Dict, counts_dir: Path, outdir: Path) -> None:
+    de = config["de"]
+    metadata = load_samples(Path(config["samples"]))
+    metadata = metadata[metadata[de["condition"]].isin([de["reference"], de["test"]])]
+    samples: List[str] = list(metadata.index)
+    counts = pd.read_csv(counts_dir / "counts.csv", index_col=0)[samples]
+
+    kept = filter_low_counts(counts, **config["filtering"])
+    if kept.empty:
+        raise ValueError("No feature passes the count filter; lower filtering.min_cpm")
+    result = _check(run_pydeseq2_analysis(
+        kept, metadata, de["design"], [(de["condition"], de["test"], de["reference"])],
+    ), "Differential expression")
+    (table,) = result["results"].values()
+    outdir.mkdir(parents=True, exist_ok=True)
+    table.sort_values("pvalue").to_csv(outdir / "differential_expression.csv", index_label="feature")
+    result["normalized_counts"].to_csv(outdir / "normalized_counts.csv", index_label="feature")
+
+    if "hairpin" in config["reference"]:
+        groups = (metadata, de["condition"], de["reference"], de["test"])
+        isomirs = pd.read_csv(counts_dir / "isomirs.csv", index_col=ISOMIR_KEYS)
+        differential_isomir_usage(isomirs, *groups).to_csv(outdir / "isomir_usage.csv", index=False)
+        analyze_arm_switching(counts, *groups).to_csv(outdir / "arm_switching.csv", index=False)
+
+
+def provenance(config: Dict, output: Path) -> None:
+    """Record the settings and versions behind the results."""
+    def tool(*command: str) -> str:
+        done = subprocess.run(command, capture_output=True, text=True, check=True)
+        return done.stdout.splitlines()[0].split()[-1]
+
+    _write_json({
+        "config": config,
+        "versions": {
+            "python": platform.python_version(),
+            **{p: version(p) for p in ("srnatlas", "pydeseq2", "pysam", "pandas", "numpy", "scipy", "cutadapt")},
+            "bowtie": tool("bowtie", "--version"),
+            "samtools": tool("samtools", "--version"),
+        },
+    }, output)

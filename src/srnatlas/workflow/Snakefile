@@ -1,0 +1,102 @@
+"""sRNAtlas workflow. Start it with `srnatlas run config.yaml`.
+
+Every rule calls one `srnatlas` step, so the workflow holds no analysis code.
+"""
+
+import shlex
+import sys
+
+from srnatlas.config import load_config, load_samples
+
+CONFIG = config["config_file"]
+settings = load_config(CONFIG)
+SAMPLES = list(load_samples(settings["samples"]).index)
+SRNATLAS = f"{shlex.quote(sys.executable)} -m srnatlas"
+
+# Settings are rule parameters so that changing one reruns the affected steps.
+
+
+wildcard_constraints:
+    sample="[A-Za-z0-9_.-]+",
+
+
+rule all:
+    input:
+        "counts/counts.csv",
+        "provenance.json",
+        ["de/differential_expression.csv"] if settings.get("de") else [],
+
+
+rule trim:
+    input:
+        lambda w: load_samples(settings["samples"]).loc[w.sample, "fastq"],
+    output:
+        "trimmed/{sample}.fastq.gz",
+    params:
+        settings=settings["trimming"],
+    threads: 4
+    shell:
+        "{SRNATLAS} trim {CONFIG:q} --sample {wildcards.sample:q} --output {output:q} --threads {threads}"
+
+
+rule index:
+    input:
+        settings["reference"].get("hairpin") or settings["reference"]["fasta"],
+    output:
+        "index/reference.fa",
+        multiext("index/reference", ".1.ebwt", ".2.ebwt", ".3.ebwt", ".4.ebwt", ".rev.1.ebwt", ".rev.2.ebwt"),
+    threads: 4
+    shell:
+        "{SRNATLAS} index {CONFIG:q} --prefix index/reference --threads {threads}"
+
+
+rule align:
+    input:
+        fastq="trimmed/{sample}.fastq.gz",
+        index=rules.index.output,
+    output:
+        bam="alignment/{sample}_sorted.bam",
+        bai="alignment/{sample}_sorted.bam.bai",
+        qc="alignment/{sample}_qc.json",
+    params:
+        settings=settings["alignment"],
+    threads: 4
+    shell:
+        "{SRNATLAS} align {CONFIG:q} --sample {wildcards.sample:q} --fastq {input.fastq:q}"
+        " --prefix index/reference --outdir alignment --threads {threads}"
+
+
+rule count:
+    input:
+        bams=expand("alignment/{sample}_sorted.bam", sample=SAMPLES),
+        reference=list(settings["reference"].values()),
+    output:
+        "counts/counts.csv",
+        ["counts/isomirs.csv"] if "hairpin" in settings["reference"] else [],
+    params:
+        bams=lambda w, input: [f"{s}={b}" for s, b in zip(SAMPLES, input.bams)],
+    shell:
+        "{SRNATLAS} count {CONFIG:q} --outdir counts --bams {params.bams:q}"
+
+
+rule de:
+    input:
+        counts="counts/counts.csv",
+        samples=settings["samples"],
+    output:
+        "de/differential_expression.csv",
+    params:
+        settings=[settings.get("de"), settings["filtering"]],
+    shell:
+        "{SRNATLAS} de {CONFIG:q} --counts counts --outdir de"
+
+
+rule provenance:
+    input:
+        "counts/counts.csv",
+    output:
+        "provenance.json",
+    params:
+        settings=settings,
+    shell:
+        "{SRNATLAS} provenance {CONFIG:q} --output {output:q}"

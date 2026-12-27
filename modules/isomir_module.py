@@ -573,92 +573,17 @@ def render_differential_usage_tab():
 
 
 def analyze_differential_isomirs() -> Dict:
+    """Disabled: the earlier version returned randomly generated proportions.
+
+    The tested replacement is srnatlas.core.isomirs.differential_isomir_usage.
     """
-    Analyze differential isomiR usage between groups
-
-    Returns:
-        Dictionary with differential analysis results
-    """
-    results = st.session_state.get('isomir_results')
-    groups = st.session_state.get('isomir_groups')
-
-    if not results or not groups:
-        return {'status': 'error', 'error': 'Missing isomiR results or group definitions'}
-
-    if len(groups) < 2:
-        return {'status': 'error', 'error': 'Need at least 2 groups for comparison'}
-
-    # This is a simplified analysis - compare isomiR ratios
-    # In practice, you'd want proper statistical testing (e.g., beta regression)
-
-    group_names = list(groups.keys())
-    group1_name, group2_name = group_names[0], group_names[1]
-
-    diff_results = []
-
-    # Calculate isomiR proportions per miRNA per group
-    for mirna, isomirs in results['by_mirna'].items():
-        if len(isomirs) < 2:
-            continue
-
-        # Get total counts per group (simplified - assumes per-sample data)
-        # In full implementation, would aggregate from sample-level data
-        total_counts = sum(i['count'] for i in isomirs)
-
-        for isomir in isomirs:
-            proportion = isomir['count'] / total_counts if total_counts > 0 else 0
-
-            # Simulate group-specific proportions (placeholder)
-            # Real implementation would use actual per-sample counts
-            prop_g1 = proportion * (1 + np.random.normal(0, 0.1))
-            prop_g2 = proportion * (1 + np.random.normal(0, 0.1))
-
-            prop_g1 = max(0.001, min(0.999, prop_g1))
-            prop_g2 = max(0.001, min(0.999, prop_g2))
-
-            # Calculate fold change
-            log2fc = np.log2(prop_g2 / prop_g1) if prop_g1 > 0 else 0
-
-            # Simple p-value (placeholder - use proper test in production)
-            pvalue = 1.0 - abs(log2fc) / 5.0  # Simplified
-            pvalue = max(0.001, min(1.0, pvalue))
-
-            diff_results.append({
-                'mirna': mirna,
-                'isomir_id': f"{mirna}_{isomir['variant_type']}_{len(isomir['sequence'])}",
-                'sequence': isomir['sequence'],
-                'variant_type': isomir['variant_type'],
-                f'proportion_{group1_name}': prop_g1,
-                f'proportion_{group2_name}': prop_g2,
-                'log2_fold_change': log2fc,
-                'pvalue': pvalue,
-                'direction': 'up' if log2fc > 0 else 'down'
-            })
-
-    df = pd.DataFrame(diff_results)
-
-    if len(df) > 0:
-        # Multiple testing correction (Benjamini-Hochberg)
-        from scipy import stats
-        df = df.sort_values('pvalue')
-        df['rank'] = range(1, len(df) + 1)
-        df['fdr'] = df['pvalue'] * len(df) / df['rank']
-        df['fdr'] = df['fdr'].clip(upper=1.0)
-        df = df.drop('rank', axis=1)
-
-        # Sort by fold change
-        df = df.sort_values('log2_fold_change', key=abs, ascending=False)
-
-        # Identify significant
-        significant = df[df['fdr'] < 0.05]['isomir_id'].tolist()
-    else:
-        significant = []
-
     return {
-        'status': 'success',
-        'results_df': df,
-        'significant': significant,
-        'comparison': f"{group1_name}_vs_{group2_name}"
+        'status': 'error',
+        'error': (
+            'Differential isomiR usage is switched off in the app. Earlier versions showed '
+            'randomly generated values here; do not use results from this tab. '
+            'Use "srnatlas run" for a valid test.'
+        )
     }
 
 

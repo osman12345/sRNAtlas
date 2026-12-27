@@ -115,7 +115,7 @@ The platform integrates established bioinformatics tools (Bowtie, Samtools, Cuta
 - **🔬 Novel miRNA Discovery**: Identify unannotated small RNAs from unaligned reads
 - **🧫 isomiR Analysis**: Detect 5'/3' variants, SNPs, and non-templated additions
 - **↔️ Arm Switching Detection**: Identify 5p/3p dominance changes between conditions
-- **🔄 Differential isomiR Usage**: Compare isomiR ratios across experimental groups
+- **🔄 Differential isomiR Usage**: Compare isomiR ratios across experimental groups (command line only)
 - **📊 Multi-group Comparison**: ANOVA for >2 conditions with pairwise comparisons
 - **🔥 Cluster Analysis**: Hierarchical clustering with interactive heatmaps
 - **📈 Interactive Plots**: Zoom, pan, and export publication-ready figures
@@ -245,6 +245,18 @@ Open your browser to `http://localhost:8501`
 📖 See the [Quick Start Guide](docs/QUICK_START.md) for a detailed walkthrough.
 
 ---
+
+### Command line
+
+The `srnatlas` package runs the pipeline without the web app. It needs
+`bowtie` and `samtools` on the `PATH`.
+
+```bash
+pip install -e ".[workflow]"
+srnatlas run config.yaml --cores 8
+```
+
+See [docs/COMMAND_LINE.md](docs/COMMAND_LINE.md) for the settings and output files.
 
 ## Documentation
 
