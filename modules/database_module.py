@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import shutil
 import gzip
+import json
 import requests
 import io
 import time
@@ -20,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from config import config
 from utils.file_handlers import validate_safe_path, sanitize_filename
+from modules.alignment_module import build_bowtie_index
 
 
 # Alternative miRBase URLs (GitHub mirror and FTP)
@@ -670,74 +672,6 @@ def save_sequences_to_fasta(sequences: Dict[str, str], output_file: Path) -> Dic
         }
 
 
-def build_bowtie_index(
-    fasta_file: Path,
-    index_prefix: Path,
-    threads: int = 4,
-    progress_callback=None
-) -> Dict:
-    """
-    Build Bowtie index from FASTA file
-    """
-    try:
-        fasta_file = validate_safe_path(fasta_file, must_exist=True)
-        index_prefix = validate_safe_path(index_prefix.parent) / index_prefix.name
-    except ValueError as e:
-        return {'status': 'error', 'error': f'Invalid path: {e}'}
-
-    try:
-        if progress_callback:
-            progress_callback(0.1, "Building Bowtie index...")
-
-        cmd = [
-            'bowtie-build',
-            '-f',
-            str(fasta_file),
-            str(index_prefix)
-        ]
-
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=1800
-        )
-
-        if result.returncode != 0:
-            return {
-                'status': 'error',
-                'error': result.stderr
-            }
-
-        if progress_callback:
-            progress_callback(1.0, "Index built successfully!")
-
-        index_files = list(index_prefix.parent.glob(f"{index_prefix.name}*.ebwt"))
-
-        return {
-            'status': 'success',
-            'index_prefix': str(index_prefix),
-            'index_files': [str(f) for f in index_files],
-            'message': f"Built index with {len(index_files)} files"
-        }
-
-    except subprocess.TimeoutExpired:
-        return {
-            'status': 'error',
-            'error': 'Index building timed out'
-        }
-    except FileNotFoundError:
-        return {
-            'status': 'error',
-            'error': 'bowtie-build not found. Please install Bowtie.'
-        }
-    except Exception as e:
-        return {
-            'status': 'error',
-            'error': str(e)
-        }
-
-
 def merge_fasta_files(
     input_files: List[Path],
     output_file: Path,
@@ -1274,10 +1208,7 @@ def render_custom_database(bowtie_ok: bool):
                     index_prefix = merged_file.with_suffix('')
 
                     with st.spinner("Building Bowtie index..."):
-                        idx_result = build_bowtie_index(
-                            fasta_file=merged_file,
-                            index_prefix=index_prefix
-                        )
+                        idx_result = build_bowtie_index(merged_file, index_prefix)
 
                         if idx_result['status'] == 'success':
                             st.success(f"✅ Index built: {index_prefix.name}")

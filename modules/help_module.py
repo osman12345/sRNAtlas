@@ -417,8 +417,8 @@ def render_module_reference():
         | Mapping Rate | % reads aligned to reference | >70% good |
         | Unique Rate | % uniquely mapped (NH:i:1) | >60% good |
         | Multi-Mapped | Reads with multiple alignments | Monitor |
-        | Mean MAPQ | Average mapping quality | >30 good |
-        | Strand Bias | Balance of +/- strand | <0.1 good |
+        | Mean MAPQ | Average mapping quality | Always 255 with Bowtie 1 |
+        | Strand Check | Share of reads on the sense strand (RNA references) | >90% good |
 
         ---
 
@@ -832,7 +832,10 @@ def render_faq():
         3. **Limit reporting** (-k 10): Up to k alignments
         4. **Suppress** (-m 10): Discard if >m alignments
 
-        Default: `-k 10 --best --strata`
+        Default: `-k 50 --best --strata`
+
+        **Counting:** by default each read is shared equally between the RNAs it
+        matches (fractional counting), so no read is counted more than once.
         """)
 
     with st.expander("What does 5' U bias mean?"):

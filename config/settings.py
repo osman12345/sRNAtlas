@@ -25,11 +25,12 @@ class AlignmentSettings:
     mismatches: int = 1  # -v parameter: allow 0, 1, 2, or 3 mismatches
 
     # Multi-mapping settings
-    max_alignments: int = 10  # -k parameter: report up to k alignments
+    max_alignments: int = 50  # -k parameter: report up to k alignments
     suppress_multi: int = 0  # -m parameter: suppress reads with >m alignments (0=disabled)
     report_all: bool = False  # -a parameter: report all alignments (overrides -k)
     best_mode: bool = True  # --best: report best alignments first
     strata: bool = True  # --strata: only report alignments in best stratum
+    forward_only: bool = True  # --norc: sense strand only (False when the reference is a genome)
 
     # Output settings
     no_unal: bool = True  # --un: output unaligned reads to file (False = suppress)
@@ -64,6 +65,9 @@ class AlignmentSettings:
 
         if self.strata:
             args.append("--strata")
+
+        if self.forward_only:
+            args.append("--norc")
 
         if self.sam_output:
             args.append("-S")

@@ -336,10 +336,8 @@ def analyze_rna_type_distribution(bam_file: Path, annotation_file: Optional[Path
     }
 
     try:
-        samfile = pysam.AlignmentFile(str(bam_file), "rb")
-
-        for read in samfile.fetch(until_eof=True):
-            if read.is_unmapped:
+        for read, _, is_primary in iter_alignments(bam_file):
+            if not is_primary:
                 continue
 
             length = read.query_length
@@ -353,8 +351,6 @@ def analyze_rna_type_distribution(bam_file: Path, annotation_file: Optional[Path
                 length_categories['tRNA-fragment-like (33-40nt)'] += 1
             else:
                 length_categories['Other'] += 1
-
-        samfile.close()
 
         logger.info(f"RNA type distribution analysis complete for {bam_file.name}")
         return {

@@ -5,6 +5,31 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- `srnatlas` package with a command line and Snakemake workflow (`docs/COMMAND_LINE.md`)
+- DE page: optional adjustment for a second factor such as batch
+- Alignment page: option for genome references (both strands)
+
+### Changed
+- The alignment, post-alignment QC, counting and DE pages use the `srnatlas` package
+- Counts differ from 1.4.0: fractional counting is the default and only sense-strand reads are counted
+- Up to 50 alignments per read are reported (was 10)
+- `_trimmed` is removed from sample names in the count matrix
+- With several comparisons and global FDR selected, significance uses `global_padj`
+- Requires pyDESeq2 0.5
+
+### Fixed
+- All multi-mapper modes gave the same counts
+- Strand check failed correctly stranded libraries
+- Alignment resumed old results after the reference or settings changed
+- New counts did not replace older annotated counts in the DE analysis
+- Samples that could not be counted were dropped without a message
+- Numeric annotation columns were treated as samples when filtering
+- QC results were not refreshed when a file changed
+- Sample correlation plot and heatmap failed with Plotly 6
+
 ## [1.4.0] - 2026-02-13
 
 ### Added

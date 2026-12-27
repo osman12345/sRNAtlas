@@ -26,6 +26,7 @@ def run_pydeseq2_analysis(
     design_formula: str = "~condition",
     contrasts: Optional[List[Tuple]] = None,
     progress_callback: Optional[Callable] = None,
+    alpha: float = 0.05,
 ) -> Dict[str, pd.DataFrame]:
     """
     Run full DESeq2 differential expression pipeline using pyDESeq2.
@@ -53,6 +54,7 @@ def run_pydeseq2_analysis(
                   Example: [("condition", "treatment", "control"), ("condition", "knockdown", "control")]
         progress_callback: Optional callback function for progress updates.
                           Signature: callback(percentage: float, message: str) -> None
+        alpha: FDR level that independent filtering is optimised for.
 
     Returns:
         Dict with keys:
@@ -182,6 +184,23 @@ def run_pydeseq2_analysis(
 
         logger.info("DESeqDataSet created")
 
+        design_matrix = np.asarray(dds.obsm["design_matrix"], dtype=float)
+        n_samples, n_coefficients = design_matrix.shape
+        if n_samples <= n_coefficients:
+            return {
+                "status": "error",
+                "error": f"No replicates: {n_samples} samples cannot support the design "
+                f"{design_formula}. Each group needs at least two samples, preferably three or more.",
+                "traceback": "",
+            }
+        if np.linalg.matrix_rank(design_matrix) < n_coefficients:
+            return {
+                "status": "error",
+                "error": f"The factors in {design_formula} are confounded: their effects "
+                "cannot be separated in these samples (for example, every treated sample is in one batch).",
+                "traceback": "",
+            }
+
         update_progress(25, "Estimating size factors...")
 
         # Run DESeq2 pipeline: size factors, dispersions, Wald test
@@ -222,7 +241,7 @@ def run_pydeseq2_analysis(
                 # Get statistics for this contrast
                 # Note: pyDESeq2 DeseqStats contrast parameter format is [factor, test, reference]
                 stat_res = DeseqStats(
-                    dds, contrast=[factor, test_level, ref_level], cooks_filter=True
+                    dds, contrast=[factor, test_level, ref_level], alpha=alpha, cooks_filter=True
                 )
                 stat_res.summary()
 
@@ -330,6 +349,11 @@ def apply_global_fdr(results_dict: Dict[str, pd.DataFrame]) -> Dict[str, pd.Data
     }
 
 
+def significance_column(results: pd.DataFrame) -> Optional[str]:
+    """Adjusted p-value that decides significance: across all contrasts when available."""
+    return next((c for c in ("global_padj", "padj") if c in results.columns), None)
+
+
 def extract_significant_genes(
     de_results: pd.DataFrame,
     padj_threshold: float = 0.05,
@@ -370,11 +394,7 @@ def extract_significant_genes(
         >>> print(f"Up: {sig_genes['n_up']}, Down: {sig_genes['n_down']}")
     """
     # Determine column names
-    padj_col = None
-    for col in ["padj", "global_padj"]:
-        if col in de_results.columns:
-            padj_col = col
-            break
+    padj_col = significance_column(de_results)
 
     lfc_col = None
     for col in ["log2FoldChange", "lfc"]:

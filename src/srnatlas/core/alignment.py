@@ -5,6 +5,7 @@ Pure business logic for Bowtie alignment optimized for small RNA sequences.
 No Streamlit dependencies. Uses only: subprocess, pathlib, typing, logging, numpy, pandas.
 """
 
+import gzip
 import logging
 import subprocess
 import tempfile
@@ -13,6 +14,7 @@ from pathlib import Path
 from typing import List, Dict, Optional, Callable
 import numpy as np
 import pandas as pd
+from Bio import SeqIO
 
 from .alignments import annotate_sam
 
@@ -150,6 +152,41 @@ def validate_bam_file(bam_file: Path) -> Dict:
         result['error'] = str(e)
 
     return result
+
+
+def sample_name_from_fastq(fastq_file: Path) -> str:
+    """Sample name used for output files: the file name without FASTQ extensions."""
+    name = Path(fastq_file).stem
+    for ext in ('.fastq', '.fq', '.gz'):
+        name = name.removesuffix(ext)
+    return name
+
+
+def prepare_reference(source: Path, output: Path) -> int:
+    """
+    Write a DNA-alphabet, uncompressed copy of a reference FASTA for indexing.
+
+    miRBase files use U, which bowtie-build does not treat as T.
+
+    Returns:
+        Number of sequences written.
+
+    Raises:
+        ValueError: If the file has no sequences or repeats a sequence name.
+    """
+    source, output = Path(source), Path(output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    seen = set()
+    opener = gzip.open if source.suffix == '.gz' else open
+    with opener(source, 'rt') as handle, open(output, 'w') as out:
+        for record in SeqIO.parse(handle, 'fasta'):
+            if record.id in seen:
+                raise ValueError(f"Duplicate sequence name in reference: {record.id}")
+            seen.add(record.id)
+            out.write(f">{record.id}\n{str(record.seq).upper().replace('U', 'T')}\n")
+    if not seen:
+        raise ValueError("The reference FASTA contains no sequences")
+    return len(seen)
 
 
 def build_bowtie_index(
@@ -363,9 +400,7 @@ def run_alignment(
         output_dir = Path(output_dir)
 
     # Extract sample name
-    sample_name = fastq_file.stem
-    for ext in ['.fastq', '.fq', '.gz']:
-        sample_name = sample_name.removesuffix(ext)
+    sample_name = sample_name_from_fastq(fastq_file)
 
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -603,9 +638,7 @@ def run_batch_alignment(
             if not isinstance(fastq, Path):
                 fastq = Path(fastq)
 
-            sample_name = fastq.stem
-            for ext in ['.fastq', '.fq', '.gz']:
-                sample_name = sample_name.removesuffix(ext)
+            sample_name = sample_name_from_fastq(fastq)
 
             # Update progress
             if progress_callback:

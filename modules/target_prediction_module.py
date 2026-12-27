@@ -16,6 +16,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from config import config
+from srnatlas.core.differential import significance_column
 from utils.miranda import (
     check_miranda_installed,
     run_miranda,
@@ -346,7 +347,7 @@ def load_mirna_from_de_results(
     missing_sequences = []
 
     for comparison, df in de_results.get('results', {}).items():
-        padj_col = 'padj' if 'padj' in df.columns else 'global_FDR'
+        padj_col = significance_column(df)
         if padj_col in df.columns:
             sig = df[df[padj_col] < padj_threshold].index.tolist()
             for mirna in sig:
@@ -438,7 +439,7 @@ def render_target_input():
         )
 
         res_df = results[comparison]
-        padj_col = 'padj' if 'padj' in res_df.columns else 'global_FDR'
+        padj_col = significance_column(res_df)
         lfc_col = 'log2FoldChange' if 'log2FoldChange' in res_df.columns else 'lfc'
 
         # Filter significant miRNAs

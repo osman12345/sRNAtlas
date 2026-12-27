@@ -4,475 +4,69 @@ Handles Bowtie alignment optimized for small RNA sequences
 """
 import streamlit as st
 import pandas as pd
-import numpy as np
 from pathlib import Path
-import subprocess
 import tempfile
-import os
-from typing import List, Dict, Optional
-from datetime import datetime
+from typing import Dict
 
 import sys
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from config import config
 from utils.error_handling import ErrorClassifier, format_error_for_streamlit
-from utils.file_handlers import validate_safe_path, sanitize_filename
-
-
-def check_bowtie_installed() -> bool:
-    """Check if bowtie is installed and available"""
-    try:
-        result = subprocess.run(['bowtie', '--version'], capture_output=True, text=True)
-        return result.returncode == 0
-    except FileNotFoundError:
-        return False
-
-
-def check_samtools_installed() -> bool:
-    """Check if samtools is installed and available"""
-    try:
-        result = subprocess.run(['samtools', '--version'], capture_output=True, text=True)
-        return result.returncode == 0
-    except FileNotFoundError:
-        return False
-
-
-def validate_bam_file(bam_file: Path) -> Dict:
-    """
-    Validate a BAM file is properly formatted and not corrupted
-
-    Args:
-        bam_file: Path to BAM file
-
-    Returns:
-        Dictionary with validation status
-    """
-    result = {
-        'valid': False,
-        'error': None,
-        'read_count': 0
-    }
-
-    try:
-        # Check file exists and has content
-        if not bam_file.exists():
-            result['error'] = "BAM file does not exist"
-            return result
-
-        if bam_file.stat().st_size == 0:
-            result['error'] = "BAM file is empty"
-            return result
-
-        # Check BAM magic bytes (should start with gzip header for BGZF)
-        with open(bam_file, 'rb') as f:
-            header = f.read(4)
-            if header[:2] != b'\x1f\x8b':
-                result['error'] = "Invalid BAM file (not BGZF compressed)"
-                return result
-
-        # Use samtools quickcheck if available
-        quickcheck = subprocess.run(
-            ['samtools', 'quickcheck', str(bam_file)],
-            capture_output=True,
-            text=True
-        )
-
-        if quickcheck.returncode != 0:
-            result['error'] = f"BAM file failed quickcheck: {quickcheck.stderr}"
-            return result
-
-        # Count reads to verify file is readable
-        count_result = subprocess.run(
-            ['samtools', 'view', '-c', str(bam_file)],
-            capture_output=True,
-            text=True
-        )
-
-        if count_result.returncode == 0:
-            result['read_count'] = int(count_result.stdout.strip())
-            result['valid'] = True
-        else:
-            result['error'] = f"Failed to read BAM: {count_result.stderr}"
-
-    except Exception as e:
-        result['error'] = str(e)
-
-    return result
+from utils.file_handlers import validate_safe_path
+from srnatlas.core import alignment as core_alignment
+from srnatlas.core.alignment import (
+    check_bowtie_installed, check_samtools_installed, prepare_reference, sample_name_from_fastq,
+)
 
 
 def build_bowtie_index(fasta_file: Path, output_prefix: Path) -> Dict:
-    """
-    Build Bowtie index from FASTA file
-
-    Args:
-        fasta_file: Path to reference FASTA
-        output_prefix: Prefix for index files
-
-    Returns:
-        Dictionary with build status and info
-    """
-    # Validate paths
-    fasta_file = validate_safe_path(fasta_file, must_exist=True)
-    output_prefix = validate_safe_path(output_prefix.parent) / output_prefix.name
-
-    cmd = [
-        'bowtie-build',
-        '--threads', str(config.alignment.threads),
-        str(fasta_file),
-        str(output_prefix)
-    ]
-
+    """Build a Bowtie index from a DNA-alphabet copy of a FASTA file"""
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=3600)
-
-        if result.returncode == 0:
-            return {
-                'status': 'success',
-                'index_prefix': str(output_prefix),
-                'message': 'Index built successfully'
-            }
-        else:
-            return {
-                'status': 'error',
-                'error': result.stderr
-            }
-
-    except subprocess.TimeoutExpired:
-        return {
-            'status': 'error',
-            'error': 'Index building timed out after 1 hour'
-        }
-    except Exception as e:
-        return {
-            'status': 'error',
-            'error': str(e)
-        }
+        fasta_file = validate_safe_path(fasta_file, must_exist=True)
+        output_prefix = validate_safe_path(output_prefix.parent) / output_prefix.name
+        with tempfile.TemporaryDirectory() as temp_dir:
+            dna_fasta = Path(temp_dir) / "reference.fa"
+            prepare_reference(fasta_file, dna_fasta)
+            return core_alignment.build_bowtie_index(
+                dna_fasta, output_prefix, threads=config.alignment.threads
+            )
+    except (ValueError, OSError) as e:
+        return {'status': 'error', 'error': str(e)}
 
 
-def run_alignment(
-    fastq_file: Path,
-    index_prefix: Path,
-    output_dir: Path,
-    settings: Optional[Dict] = None
-) -> Dict:
-    """
-    Run Bowtie alignment for a single sample
+def run_alignment(fastq_file: Path, index_prefix: Path, output_dir: Path, settings=None) -> Dict:
+    """Align one sample with the settings chosen on this page"""
+    settings = settings or config.alignment
+    return core_alignment.run_alignment(
+        validate_safe_path(fastq_file, must_exist=True),
+        validate_safe_path(index_prefix),
+        validate_safe_path(output_dir),
+        threads=settings.threads,
+        mismatches=settings.mismatches,
+        max_alignments=settings.max_alignments,
+        suppress_multi=settings.suppress_multi,
+        report_all=settings.report_all,
+        best_mode=settings.best_mode,
+        strata=settings.strata,
+        forward_only=settings.forward_only,
+    )
 
-    Args:
-        fastq_file: Path to FASTQ file
-        index_prefix: Bowtie index prefix
-        output_dir: Output directory for BAM files
-        settings: Alignment settings (uses config if None)
 
-    Returns:
-        Dictionary with alignment results
-    """
-    if settings is None:
-        settings = config.alignment
-
-    # Validate input paths
-    fastq_file = validate_safe_path(fastq_file, must_exist=True)
-    index_prefix = validate_safe_path(index_prefix)
-    output_dir = validate_safe_path(output_dir)
-
-    # Extract sample name
-    sample_name = fastq_file.stem
-    for ext in ['.fastq', '.fq', '.gz']:
-        sample_name = sample_name.replace(ext, '')
-
-    output_dir.mkdir(parents=True, exist_ok=True)
-
-    sam_file = output_dir / f"{sample_name}.sam"
-    bam_file = output_dir / f"{sample_name}_sorted.bam"
-    log_file = output_dir / f"{sample_name}_alignment.log"
-    unaligned_file = output_dir / f"{sample_name}_unaligned.fq"
-
-    # Build bowtie command
-    # Bowtie1 syntax: bowtie [options] <index_prefix> <reads> [output]
-    # All options MUST come before positional arguments
-
-    # Start with command and options
-    cmd = ['bowtie']
-
-    # Threading
-    cmd.extend(['-p', str(settings.threads)])
-
-    # Mismatch settings
-    cmd.extend(['-v', str(settings.mismatches)])  # Allow n mismatches
-
-    # Multi-mapping settings (must be before positional args)
-    if hasattr(settings, 'report_all') and settings.report_all:
-        cmd.append('-a')
-    else:
-        cmd.extend(['-k', str(settings.max_alignments)])
-
-    if hasattr(settings, 'suppress_multi') and settings.suppress_multi > 0:
-        cmd.extend(['-m', str(settings.suppress_multi)])
-
-    if hasattr(settings, 'best_mode') and settings.best_mode:
-        cmd.append('--best')
-
-    if hasattr(settings, 'strata') and settings.strata:
-        cmd.append('--strata')
-
-    # Output unaligned reads
-    cmd.extend(['--un', str(unaligned_file)])
-
-    # SAM output flag - with -S, bowtie writes SAM to stdout
-    cmd.append('-S')
-
-    # Positional arguments: <index_prefix> <reads>
-    # Note: With -S flag, SAM output goes to stdout, NOT to a file argument
-    cmd.append(str(index_prefix))  # Index prefix
-    cmd.append(str(fastq_file))    # Input FASTQ
-    # Do NOT add sam_file here - Bowtie1 with -S writes SAM to stdout
-
-    result = {
-        'sample': sample_name,
-        'status': 'pending',
-        'bam_file': None,
-        'stats': None,
-        'error': None
+def alignment_signature(index_prefix: str, settings) -> Dict:
+    """What a finished sample depends on besides its reads; used to decide on resuming"""
+    index_files = sorted(Path(index_prefix).parent.glob(f"{Path(index_prefix).name}.*ebwt*"))
+    return {
+        'index': str(index_prefix),
+        'index_built': [f.stat().st_mtime for f in index_files],
+        **{name: getattr(settings, name) for name in (
+            'mismatches', 'max_alignments', 'suppress_multi', 'report_all',
+            'best_mode', 'strata', 'forward_only')},
     }
 
-    try:
-        # ── Pipeline: bowtie | samtools sort → sorted BAM (no intermediate files) ──
-        # Bowtie writes SAM to stdout (-S), stats to stderr.
-        # Pipe directly into samtools sort to skip writing SAM/unsorted BAM to disk.
-        #
-        # Memory flag (-m 1G) lets samtools use more RAM for sorting, reducing
-        # temporary file merges.  Thread count is shared with bowtie via -p.
 
-        sort_threads = max(1, settings.threads // 2)
-        bowtie_threads = max(1, settings.threads - sort_threads)
-
-        # Update bowtie thread count for the pipe
-        cmd_pipe = []
-        for i, arg in enumerate(cmd):
-            if arg == '-p' and i + 1 < len(cmd):
-                cmd_pipe.append(arg)
-            elif i > 0 and cmd[i - 1] == '-p':
-                cmd_pipe.append(str(bowtie_threads))
-            else:
-                cmd_pipe.append(arg)
-        if not cmd_pipe:
-            cmd_pipe = cmd  # fallback
-
-        # Start bowtie → pipe stdout into samtools sort
-        bowtie_proc = subprocess.Popen(
-            cmd_pipe,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=False  # binary stdout for piping
-        )
-
-        sort_cmd = [
-            'samtools', 'sort',
-            '-@', str(sort_threads),
-            '-m', '1G',
-            '-o', str(bam_file),
-            '-'  # read from stdin
-        ]
-
-        sort_proc = subprocess.Popen(
-            sort_cmd,
-            stdin=bowtie_proc.stdout,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
-
-        # Allow bowtie_proc to receive SIGPIPE if sort_proc exits
-        bowtie_proc.stdout.close()
-
-        # Wait for sort to finish (timeout 2 hours)
-        sort_stdout, sort_stderr = sort_proc.communicate(timeout=7200)
-
-        # Now get bowtie's stderr (alignment stats)
-        bowtie_stderr_bytes = bowtie_proc.stderr.read()
-        bowtie_proc.stderr.close()
-        bowtie_proc.wait()
-
-        bowtie_stderr = bowtie_stderr_bytes.decode('utf-8', errors='replace')
-
-        # Write alignment stats to log file
-        with open(log_file, 'w') as log:
-            log.write(f"Command: {' '.join(cmd_pipe)} | {' '.join(sort_cmd)}\n\n")
-            log.write("Bowtie Alignment Statistics:\n")
-            log.write(bowtie_stderr)
-
-        if bowtie_proc.returncode != 0:
-            result['status'] = 'error'
-            result['error'] = f"Bowtie alignment failed: {bowtie_stderr}"
-            return result
-
-        if sort_proc.returncode != 0:
-            result['status'] = 'error'
-            result['error'] = f"BAM sorting failed: {sort_stderr.decode('utf-8', errors='replace')}"
-            return result
-
-        # Parse alignment statistics from stderr
-        stats = parse_bowtie_log(bowtie_stderr)
-
-        # ── Index BAM ──
-        index_result = subprocess.run(
-            ['samtools', 'index', '-@', str(settings.threads), str(bam_file)],
-            capture_output=True,
-            text=True
-        )
-        if index_result.returncode != 0:
-            result['status'] = 'error'
-            result['error'] = f"BAM indexing failed: {index_result.stderr}"
-            return result
-
-        # ── Quick validation (lightweight: check file exists, non-empty, magic bytes) ──
-        if not bam_file.exists() or bam_file.stat().st_size == 0:
-            result['status'] = 'error'
-            result['error'] = "BAM file is missing or empty after sorting"
-            return result
-
-        # Get read count from idxstats (uses the .bai index, very fast)
-        idxstats_result = subprocess.run(
-            ['samtools', 'idxstats', str(bam_file)],
-            capture_output=True,
-            text=True
-        )
-        bam_read_count = 0
-        if idxstats_result.returncode == 0:
-            for line in idxstats_result.stdout.strip().split('\n'):
-                parts = line.split('\t')
-                if len(parts) >= 3:
-                    try:
-                        bam_read_count += int(parts[2])  # mapped reads
-                    except ValueError:
-                        pass
-
-        # Clean up SAM file if it exists (from a previous run)
-        if sam_file.exists():
-            sam_file.unlink()
-
-        result['status'] = 'success'
-        result['bam_file'] = str(bam_file)
-        result['unaligned_file'] = str(unaligned_file) if unaligned_file.exists() else None
-        result['stats'] = stats
-        result['bam_read_count'] = bam_read_count
-
-    except subprocess.TimeoutExpired:
-        # Kill both processes on timeout
-        for proc in [bowtie_proc, sort_proc]:
-            try:
-                proc.kill()
-            except Exception:
-                pass
-        result['status'] = 'error'
-        result['error'] = 'Alignment timed out'
-    except Exception as e:
-        result['status'] = 'error'
-        result['error'] = str(e)
-
-    return result
-
-
-def parse_bowtie_log(log_text: str) -> Dict:
-    """
-    Parse Bowtie stderr output for statistics
-
-    Bowtie output format (varies by version):
-    # reads processed: 1000000
-    # reads with at least one alignment: 850000 (85.00%)
-    # reads that failed to align: 100000 (10.00%)
-    # reads with alignments suppressed due to -m: 50000 (5.00%)
-    Reported 1234567 alignments
-
-    Args:
-        log_text: Bowtie stderr output
-
-    Returns:
-        Dictionary with alignment statistics
-    """
-    stats = {
-        'total_reads': 0,
-        'aligned_reads': 0,
-        'not_aligned': 0,
-        'suppressed': 0,
-        'alignment_rate': 0.0,
-        'total_alignments': 0
-    }
-
-    for line in log_text.split('\n'):
-        line = line.strip()
-
-        if 'reads processed:' in line:
-            try:
-                stats['total_reads'] = int(line.split(':')[1].strip())
-            except (ValueError, IndexError):
-                pass
-
-        # Match both "at least one alignment" and "at least one reported alignment"
-        elif 'reads with at least one' in line and 'alignment' in line:
-            try:
-                num_str = line.split(':')[1].split('(')[0].strip()
-                stats['aligned_reads'] = int(num_str)
-            except (ValueError, IndexError):
-                pass
-
-        elif 'reads that failed to align:' in line:
-            try:
-                num_str = line.split(':')[1].split('(')[0].strip()
-                stats['not_aligned'] = int(num_str)
-            except (ValueError, IndexError):
-                pass
-
-        elif 'alignments suppressed due to -m:' in line:
-            try:
-                num_str = line.split(':')[1].split('(')[0].strip()
-                stats['suppressed'] = int(num_str)
-            except (ValueError, IndexError):
-                pass
-
-        elif line.startswith('Reported') and 'alignments' in line:
-            try:
-                # "Reported 4151903 alignments"
-                stats['total_alignments'] = int(line.split()[1])
-            except (ValueError, IndexError):
-                pass
-
-    # Calculate alignment rate
-    if stats['total_reads'] > 0:
-        stats['alignment_rate'] = (stats['aligned_reads'] / stats['total_reads']) * 100
-
-    return stats
-
-
-def run_batch_alignment(
-    fastq_files: List[Path],
-    index_prefix: Path,
-    output_dir: Path,
-    progress_callback=None
-) -> Dict:
-    """
-    Run alignment for multiple samples
-
-    Args:
-        fastq_files: List of FASTQ files
-        index_prefix: Bowtie index prefix
-        output_dir: Output directory
-        progress_callback: Optional callback for progress updates
-
-    Returns:
-        Dictionary with all alignment results
-    """
-    results = {}
-    total = len(fastq_files)
-
-    for i, fastq in enumerate(fastq_files):
-        if progress_callback:
-            progress_callback(i / total, f"Aligning {fastq.name}...")
-
-        result = run_alignment(fastq, index_prefix, output_dir)
-        results[result['sample']] = result
-
-    return results
+def successful_bams(results: Dict) -> list:
+    return sorted(r['bam_file'] for r in results.values() if r.get('status') == 'success')
 
 
 def render_alignment_page():
@@ -721,8 +315,8 @@ def render_alignment_setup():
 
         max_alignments = st.slider(
             "Max Alignments (-k)",
-            1, 50, config.alignment.max_alignments,
-            help="Report up to k alignments per read"
+            1, 100, config.alignment.max_alignments,
+            help="Report up to k alignments per read. A low value hides some copies of large miRNA families."
         )
 
     with col2:
@@ -744,6 +338,13 @@ def render_alignment_setup():
             help="Suppress reads with more than m alignments (0=disabled)"
         )
 
+        genome_reference = st.checkbox(
+            "Reference is a genome (align to both strands)",
+            value=not config.alignment.forward_only,
+            help="Leave off for RNA references such as miRBase or RNAcentral, where a "
+                 "reverse-strand hit is not expression of that RNA"
+        )
+
     # Save settings
     if st.button("💾 Save Settings"):
         config.alignment.threads = threads
@@ -752,6 +353,7 @@ def render_alignment_setup():
         config.alignment.best_mode = best_mode
         config.alignment.strata = strata
         config.alignment.suppress_multi = suppress_multi
+        config.alignment.forward_only = not genome_reference
 
         st.session_state.alignment_settings = config.alignment
         st.success("Settings saved!")
@@ -911,8 +513,12 @@ def render_run_alignment():
             output_path.mkdir(parents=True, exist_ok=True)
 
             # ── Load any previously completed results (resume support) ──
-            results = dict(st.session_state.get('alignment_results', {}))
-            bam_files = list(st.session_state.get('alignment_bam_files', []))
+            # Results made with another reference or other settings must not be mixed in.
+            signature = alignment_signature(st.session_state.reference_index, config.alignment)
+            results = {}
+            if st.session_state.get('alignment_signature') == signature:
+                results = dict(st.session_state.get('alignment_results') or {})
+            st.session_state.alignment_signature = signature
             st.session_state._alignment_running = True
 
             total = len(fastq_files)
@@ -920,9 +526,7 @@ def render_run_alignment():
 
             for i, fastq in enumerate(fastq_files):
                 # Extract sample name the same way run_alignment does
-                sample_name = Path(fastq).stem
-                for ext in ['.fastq', '.fq', '.gz']:
-                    sample_name = sample_name.replace(ext, '')
+                sample_name = sample_name_from_fastq(fastq)
 
                 # ── Skip already-completed samples (resume) ──
                 existing = results.get(sample_name)
@@ -944,8 +548,6 @@ def render_run_alignment():
                         output_path
                     )
                     results[result['sample']] = result
-                    if result.get('bam_file'):
-                        bam_files.append(result['bam_file'])
                 except Exception as e:
                     results[sample_name] = {
                         'sample': sample_name,
@@ -958,14 +560,15 @@ def render_run_alignment():
                 # ── Save incrementally after every sample ──
                 # This ensures completed work is never lost if the page reruns
                 st.session_state.alignment_results = dict(results)
-                st.session_state.alignment_bam_files = list(set(bam_files))
+                st.session_state.alignment_bam_files = successful_bams(results)
                 st.session_state.alignment_output_dir = str(output_path)
 
             progress_bar.progress(1.0)
             st.session_state._alignment_running = False
 
-            # ── De-duplicate bam_files list ──
-            st.session_state.alignment_bam_files = list(set(bam_files))
+            st.session_state.alignment_results = results
+            st.session_state.alignment_bam_files = successful_bams(results)
+            st.session_state.alignment_output_dir = str(output_path)
 
             # Show summary
             n_success = sum(1 for r in results.values() if r.get('status') == 'success')

@@ -12,6 +12,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from config import config
+from srnatlas.core.differential import significance_column
 from utils.plotting import plot_enrichment_dotplot
 
 
@@ -141,7 +142,7 @@ def extract_target_genes(
     Returns:
         List of gene IDs for enrichment
     """
-    padj_col = 'padj' if 'padj' in de_results.columns else 'global_FDR'
+    padj_col = significance_column(de_results)
     lfc_col = 'log2FoldChange' if 'log2FoldChange' in de_results.columns else 'lfc'
 
     # Filter by significance

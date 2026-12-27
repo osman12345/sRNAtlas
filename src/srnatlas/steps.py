@@ -8,10 +8,9 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 import pandas as pd
-from Bio import SeqIO
 
 from .config import load_samples
-from .core.alignment import build_bowtie_index, run_alignment
+from .core.alignment import build_bowtie_index, prepare_reference, run_alignment
 from .core.counting import count_reads_from_bam, filter_low_counts
 from .core.differential import run_pydeseq2_analysis
 from .core.isomirs import (
@@ -49,16 +48,7 @@ def index(config: Dict, prefix: Path, threads: int) -> None:
     """Build the Bowtie index from a DNA-alphabet copy of the reference."""
     reference = config["reference"]
     fasta = prefix.with_suffix(".fa")
-    fasta.parent.mkdir(parents=True, exist_ok=True)
-    seen = set()
-    with open(fasta, "w") as out:
-        for record in SeqIO.parse(reference.get("hairpin") or reference["fasta"], "fasta"):
-            if record.id in seen:
-                raise ValueError(f"Duplicate sequence name in reference: {record.id}")
-            seen.add(record.id)
-            out.write(f">{record.id}\n{str(record.seq).upper().replace('U', 'T')}\n")
-    if not seen:
-        raise ValueError("The reference FASTA contains no sequences")
+    prepare_reference(Path(reference.get("hairpin") or reference["fasta"]), fasta)
     _check(build_bowtie_index(fasta, prefix, threads), "Index")
 
 

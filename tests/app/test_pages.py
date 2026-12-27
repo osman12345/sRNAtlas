@@ -1,0 +1,204 @@
+"""Drives the Streamlit pages with simulated data whose correct result is known."""
+
+import gzip
+import random
+import shutil
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+from streamlit.testing.v1 import AppTest
+
+import modules  # noqa: F401  (puts src/ on the path)
+from modules.alignment_module import build_bowtie_index
+from modules.counting_module import annotate_count_matrix
+from modules.de_module import run_de_analysis
+from modules.reports_module import generate_de_section
+
+needs_tools = pytest.mark.skipif(
+    not all(shutil.which(t) for t in ("bowtie", "bowtie-build", "samtools")),
+    reason="needs bowtie and samtools",
+)
+
+
+def page(module, function, **state):
+    source = f"import modules\nfrom modules.{module} import {function}\n{function}()\n"
+    app = AppTest.from_string(source, default_timeout=120)
+    for key, value in state.items():
+        app.session_state[key] = value
+    return run(app)
+
+
+def run(element):
+    app = element.run()
+    assert not app.exception, app.exception[0].stack_trace
+    return app
+
+
+def click(app, label):
+    return run(next(b for b in app.button if label in b.label).click())
+
+
+def rc(seq):
+    return seq[::-1].translate(str.maketrans("ACGT", "TGCA"))
+
+
+@pytest.fixture
+def library(tmp_path):
+    """Two samples: 90 reads shared by two identical miRNAs, 50 unique, 30 antisense."""
+    rng = random.Random(2)
+    shared, unique = ("".join(rng.choice("ACGT") for _ in range(21)) for _ in range(2))
+    reference = tmp_path / "mature.fa.gz"
+    with gzip.open(reference, "wt") as out:  # RNA alphabet, as distributed by miRBase
+        for name, seq in {"famA": shared, "famB": shared, "uniq": unique}.items():
+            out.write(f">{name} some text\n{seq.replace('T', 'U')}\n")
+    fastqs = []
+    for sample, factor in (("S1", 1), ("S2", 2)):
+        reads = [shared] * 90 * factor + [unique] * 50 * factor + [rc(unique)] * 30
+        path = tmp_path / f"{sample}_trimmed.fastq"
+        path.write_text("".join(f"@r{i}\n{s}\n+\n{'I' * len(s)}\n" for i, s in enumerate(reads)))
+        fastqs.append(str(path))
+    result = build_bowtie_index(reference, tmp_path / "index" / "mature")
+    assert result["status"] == "success", result
+    return result["index_prefix"], fastqs
+
+
+def alignment_page(index, fastqs):
+    app = page("alignment_module", "render_alignment_page", trim_output_files=fastqs)
+    run(next(r for r in app.radio if r.label == "Reference Source").set_value("Use existing index"))
+    return run(next(t for t in app.text_input if t.label == "Bowtie Index Prefix").set_value(index))
+
+
+def align(app, tmp_path):
+    run(app.text_input(key="alignment_output_dir_input").set_value(str(tmp_path / "bam")))
+    return click(app, "Start Alignment")
+
+
+@needs_tools
+def test_align_count_and_qc(tmp_path, library):
+    index, fastqs = library
+    app = align(alignment_page(index, fastqs), tmp_path)
+    bams = app.session_state["alignment_bam_files"]
+    assert [Path(b).name for b in bams] == ["S1_trimmed_sorted.bam", "S2_trimmed_sorted.bam"]
+
+    counting = page("counting_module", "render_counting_page", alignment_bam_files=bams)
+    counting = click(counting, "Generate Count Matrix")
+    assert counting.session_state["count_matrix"].round(1).to_dict() == {
+        "S1": {"famA": 45, "famB": 45, "uniq": 50},
+        "S2": {"famA": 90, "famB": 90, "uniq": 100},
+    }
+    stats = counting.session_state["sample_stats"].loc["S1"]
+    assert (stats["total_reads"], stats["mapped_reads"], stats["multi_mapped_reads"]) == (170, 140, 90)
+
+    qc = page("post_alignment_qc_module", "render_post_alignment_qc_page", alignment_bam_files=bams)
+    result = click(qc, "Run Post-Alignment QC").session_state["post_qc_results"]["S1_trimmed_sorted.bam"]
+    assert (result["mapped_reads"], result["strand_qc"]) == (140, "PASS")
+    assert sum(result["rna_distribution"]["categories"].values()) == 140
+
+    qc = page("qc_module", "render_post_alignment_qc", alignment_bam_files=bams)
+    qc = click(qc, "Run Post-Alignment QC")
+    assert not any("Strand check" in m.value for m in qc.markdown)
+
+
+@needs_tools
+def test_changed_settings_are_not_resumed(tmp_path, library):
+    from config import config
+
+    index, fastqs = library
+    app = align(alignment_page(index, fastqs), tmp_path)
+    bam = Path(app.session_state["alignment_bam_files"][0])
+    first = bam.stat().st_mtime_ns
+    app = click(app, "Start Alignment")
+    assert bam.stat().st_mtime_ns == first  # same settings: resumed
+    try:
+        config.alignment.forward_only = False
+        app = click(app, "Start Alignment")
+    finally:
+        config.alignment.forward_only = True
+    assert bam.stat().st_mtime_ns != first
+    assert app.session_state["alignment_results"]["S1_trimmed"]["stats"]["aligned_reads"] == 170
+
+
+@needs_tools
+def test_uncountable_sample_stops_counting(tmp_path, library):
+    index, fastqs = library
+    app = align(alignment_page(index, fastqs), tmp_path)
+    bams = app.session_state["alignment_bam_files"]
+    Path(bams[1]).write_bytes(b"broken")
+    app = click(page("counting_module", "render_counting_page", alignment_bam_files=bams), "Generate Count Matrix")
+    assert "count_matrix" not in app.session_state
+    assert any("S2" in e.value for e in app.error)
+
+
+def test_annotation_columns_are_not_samples():
+    counts = pd.DataFrame({"a": [100, 1], "b": [100, 0]}, index=["x", "y"])
+    annotations = pd.DataFrame({
+        "full_id": ["x", "y", "y"], "sequence_length": [21, 22, 22], "RNA_category": "miRNA",
+    })
+    annotated = annotate_count_matrix(counts, annotations)
+    assert len(annotated) == 2
+    app = page("counting_module", "render_filtering",
+               count_matrix=counts, annotations=annotations, annotated_counts=annotated)
+    # y is found in one sample only, so "at least 2 samples" must remove it
+    assert [m.value for m in app.metric][:2] == ["2", "1"]
+
+
+@pytest.fixture
+def experiment():
+    """Three groups in two batches; up1 differs in B, up2 in C, batch1 only between batches."""
+    rng = np.random.default_rng(5)
+    metadata = pd.DataFrame({
+        "sample": [f"s{i}" for i in range(12)],
+        "Tissue type": np.repeat(["A", "B", "C"], 4),
+        "Run no.": np.tile([1, 2], 6),
+    })
+    mean = np.tile(rng.uniform(100, 2000, 80)[:, None], (1, 12))
+    mean[0, 4:8] *= 6
+    mean[1, 8:12] *= 6
+    mean[2, 1::2] *= 6
+    names = ["up1", "up2", "batch1"] + [f"m{i}" for i in range(77)]
+    counts = pd.DataFrame(rng.negative_binomial(50, 50 / (50 + mean)), index=names, columns=metadata["sample"])
+    return counts, metadata
+
+
+def test_de_page(experiment):
+    counts, metadata = experiment
+    app = page("de_module", "render_de_page", count_matrix=counts, sample_metadata=metadata)
+    run(next(s for s in app.selectbox if s.label.startswith("Main Factor")).set_value("Tissue type"))
+    run(next(s for s in app.selectbox if s.label.startswith("Adjust for")).set_value("Run no."))
+    app = click(app, "Run Differential Expression")
+    results = app.session_state["de_results"]["results"]
+    assert list(results) == ["B_vs_A", "C_vs_A"]
+    assert results["B_vs_A"]["global_padj"].idxmin() == "up1"
+    assert results["C_vs_A"]["global_padj"].idxmin() == "up2"
+    assert results["B_vs_A"].loc["up1", "log2FoldChange"] == pytest.approx(np.log2(6), abs=0.5)
+    assert results["B_vs_A"].loc["batch1", "global_padj"] > 0.05
+    assert "up1" in generate_de_section(app.session_state["de_results"])
+
+    for plot in ("MA Plot", "PCA", "Sample Correlation", "Heatmap"):
+        run(next(s for s in app.selectbox if s.label == "Visualization Type").set_value(plot))
+
+
+def test_de_reports_designs_that_cannot_work(experiment):
+    counts, metadata = experiment
+    comparison = [{"test": "B", "ref": "A"}]
+    confounded = metadata.assign(batch=metadata["Tissue type"])
+    result = run_de_analysis(counts, confounded, "Tissue type", comparison, "batch")
+    assert "confounded" in result["error"]
+    single = metadata.iloc[[0, 4]]
+    result = run_de_analysis(counts, single, "Tissue type", comparison)
+    assert "No replicates" in result["error"]
+
+
+def test_new_counts_replace_old_annotated_counts(experiment):
+    counts, metadata = experiment
+    app = page("de_module", "render_de_page", count_matrix=counts, annotated_counts=counts,
+               sample_metadata=metadata)
+    app = click(app, "Replace Count Matrix")
+    assert app.session_state["count_matrix"] is None and app.session_state["annotated_counts"] is None
+
+
+def test_whole_app_starts():
+    app = AppTest.from_file(str(Path(__file__).parents[2] / "app" / "main.py"), default_timeout=60)
+    run(app)

@@ -155,6 +155,14 @@ def alignment_weight(n_hits: int, is_primary: bool, count_mode: str) -> float:
     raise ValueError(f"Unknown counting mode: {count_mode}")
 
 
+def sample_name_from_bam(bam_file: Path) -> str:
+    """Sample name used as the count matrix column."""
+    name = Path(bam_file).stem
+    for suffix in ('_sorted', '_rnacentral', '_trimmed'):
+        name = name.removesuffix(suffix)
+    return name
+
+
 def count_reads_from_bam(
     bam_file: Path,
     annotation_file: Optional[Path] = None,
@@ -162,6 +170,17 @@ def count_reads_from_bam(
     min_mapq: int = 0,
     sense_only: bool = True
 ) -> pd.DataFrame:
+    """Counts of one BAM file; see count_reads_with_stats for the arguments."""
+    return count_reads_with_stats(bam_file, annotation_file, count_mode, min_mapq, sense_only)[0]
+
+
+def count_reads_with_stats(
+    bam_file: Path,
+    annotation_file: Optional[Path] = None,
+    count_mode: str = COUNTING_MODE_FRACTIONAL,
+    min_mapq: int = 0,
+    sense_only: bool = True
+) -> Tuple[pd.DataFrame, Dict[str, Any]]:
     """
     Extract read counts from a single BAM file.
 
@@ -173,7 +192,7 @@ def count_reads_from_bam(
         annotation_file: Optional path to annotation file (currently unused, for API compatibility).
         count_mode: How to handle multi-mappers:
             - "all": Count all alignments (inflates multi-mapper counts)
-            - "unique_only": Only count reads with MAPQ > threshold
+            - "unique_only": Only count reads with a single hit
             - "fractional": Each read contributes 1/n to each of n alignments
             - "primary_only": Only count primary alignments (SAM flag)
         min_mapq: Minimum mapping quality threshold (0 = include all).
@@ -181,8 +200,8 @@ def count_reads_from_bam(
             reference RNA.
 
     Returns:
-        DataFrame with features (RNA IDs) as index and read counts as values.
-        Returns empty DataFrame if no valid counts found.
+        Tuple of a DataFrame with features (RNA IDs) as index and read counts as
+        values, and a dict of read statistics (each read counted once).
 
     Raises:
         ValueError: If BAM file is invalid or counting fails.
@@ -205,6 +224,7 @@ def count_reads_from_bam(
         'unique_reads': 0,
         'multi_mapped_reads': 0,
         'filtered_alignments': 0,
+        'antisense_reads': 0,
     }
 
     try:
@@ -219,6 +239,7 @@ def count_reads_from_bam(
             if is_primary:
                 stats['mapped_reads'] += 1
                 stats['multi_mapped_reads' if nh > 1 else 'unique_reads'] += 1
+                stats['antisense_reads'] += read.is_reverse
 
             weight = alignment_weight(nh, is_primary, count_mode)
             if (
@@ -263,7 +284,14 @@ def count_reads_from_bam(
             f"{100*stats['mapped_reads']/stats['total_reads']:.1f}%"
         )
 
-        return count_df
+        stats.update(
+            counted_reads=float(count_df.iloc[:, 0].sum()),
+            features=len(count_df),
+            alignment_rate=100 * stats['mapped_reads'] / stats['total_reads'],
+            multi_mapping_rate=100 * stats['multi_mapped_reads'] / stats['mapped_reads'],
+            counting_mode=count_mode,
+        )
+        return count_df, stats
 
     except Exception as e:
         error_msg = str(e)
@@ -286,6 +314,18 @@ def process_bam_files(
     min_mapq: int = 0,
     progress_callback: Optional[Callable[[float, str], None]] = None
 ) -> pd.DataFrame:
+    """Count matrix of several BAM files; see process_bam_files_with_stats."""
+    return process_bam_files_with_stats(
+        bam_files, annotation_file, count_mode, min_mapq, progress_callback)[0]
+
+
+def process_bam_files_with_stats(
+    bam_files: List[Path],
+    annotation_file: Optional[Path] = None,
+    count_mode: str = COUNTING_MODE_FRACTIONAL,
+    min_mapq: int = 0,
+    progress_callback: Optional[Callable[[float, str], None]] = None
+) -> Tuple[pd.DataFrame, pd.DataFrame]:
     """
     Process multiple BAM files and create a merged count matrix.
 
@@ -300,24 +340,31 @@ def process_bam_files(
         progress_callback: Optional callback function called with (progress: float, message: str).
 
     Returns:
-        DataFrame with features as rows, samples as columns, and read counts as values.
-        Features are sorted by total abundance (descending), samples alphabetically.
+        Tuple of the count matrix (features as rows, samples as columns) and a
+        table of read statistics (samples as rows). Features are sorted by total abundance (descending), samples alphabetically.
 
     Raises:
-        ValueError: If no valid counts could be extracted from any BAM file.
+        ValueError: If a BAM file cannot be counted or two files have the same sample name.
     """
     all_count_dfs = []
+    all_stats = {}
 
     for i, bam_file in enumerate(bam_files):
         # Extract sample name from filename
-        sample_name = bam_file.stem.replace('_sorted', '').replace('_rnacentral', '')
+        sample_name = sample_name_from_bam(bam_file)
+        if sample_name in all_stats:
+            raise ValueError(f"Two BAM files have the same sample name: {sample_name}")
 
         if progress_callback:
             progress_callback(i / len(bam_files), f"Processing {sample_name}...")
 
         # A sample that cannot be counted stops the run: dropping it silently
         # would change the experimental design.
-        count_df = count_reads_from_bam(bam_file, annotation_file, count_mode, min_mapq)
+        try:
+            count_df, stats = count_reads_with_stats(bam_file, annotation_file, count_mode, min_mapq)
+        except ValueError as e:
+            raise ValueError(f"{sample_name}: {e}") from e
+        all_stats[sample_name] = stats
         count_df.columns = [sample_name]
         all_count_dfs.append(count_df)
 
@@ -346,7 +393,9 @@ def process_bam_files(
         f"Created count matrix: {count_matrix.shape[0]} features × {count_matrix.shape[1]} samples"
     )
 
-    return count_matrix
+    stats_table = pd.DataFrame.from_dict(all_stats, orient='index')
+    stats_table.index.name = 'sample'
+    return count_matrix, stats_table.sort_index()
 
 
 def annotate_count_matrix(

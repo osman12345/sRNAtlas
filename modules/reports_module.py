@@ -16,6 +16,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from config import config
+from srnatlas.core.differential import significance_column
 
 
 # HTML Report Template
@@ -197,7 +198,7 @@ def generate_de_section(de_results: dict) -> str:
     results = de_results.get('results', {})
 
     for comp_name, res_df in results.items():
-        padj_col = 'padj' if 'padj' in res_df.columns else 'global_FDR'
+        padj_col = significance_column(res_df)
         lfc_col = 'log2FoldChange' if 'log2FoldChange' in res_df.columns else 'lfc'
 
         n_sig = (res_df[padj_col] < 0.05).sum()
@@ -311,7 +312,8 @@ def generate_html_report(session_state: dict) -> str:
             <li><strong>Counting:</strong> Read counts were extracted from BAM files and annotated
             using RNAcentral database.</li>
             <li><strong>Differential Expression:</strong> DESeq2 was used for normalization and
-            differential expression analysis with global FDR correction across all comparisons.</li>
+            differential expression analysis. With several comparisons, the FDR is corrected across all of
+            them if that option was selected.</li>
             <li><strong>Functional Enrichment:</strong> GO and KEGG pathway enrichment analysis
             was performed using g:Profiler.</li>
         </ol>
@@ -527,7 +529,7 @@ def render_export_figures():
                 res_df = results[comp_name]
                 lfc_col = 'log2FoldChange' if 'log2FoldChange' in res_df.columns else 'lfc'
                 pval_col = 'pvalue' if 'pvalue' in res_df.columns else 'pval'
-                padj_col = 'padj' if 'padj' in res_df.columns else 'global_FDR'
+                padj_col = significance_column(res_df)
 
                 fig = plot_volcano(res_df, lfc_col=lfc_col, pval_col=pval_col,
                                    padj_col=padj_col, title=comp_name)

@@ -87,7 +87,7 @@ pip install \
     "statsmodels>=0.14.0" \
     "scikit-learn>=1.3.0" \
     "biopython>=1.81" \
-    "pydeseq2>=0.4.0" \
+    "pydeseq2>=0.5,<0.6" \
     "anndata>=0.10.0" \
     "gprofiler-official>=1.0.0" \
     "openpyxl>=3.1.0" \

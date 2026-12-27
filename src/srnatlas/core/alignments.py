@@ -7,12 +7,15 @@ read. ``annotate_sam`` adds both while the SAM is streamed to samtools.
 from another tool has no ``NH`` tag.
 """
 
+from __future__ import annotations
+
 from collections import Counter
 from itertools import groupby
 from pathlib import Path
-from typing import BinaryIO, Iterable, Iterator, Tuple
+from typing import TYPE_CHECKING, BinaryIO, Iterable, Iterator, Tuple
 
-import pysam
+if TYPE_CHECKING:
+    import pysam
 
 SECONDARY = 0x100
 UNMAPPED = 0x4
@@ -44,6 +47,8 @@ def annotate_sam(lines: Iterable[bytes], out: BinaryIO) -> None:
 
 def iter_alignments(bam_file: Path) -> Iterator[Tuple[pysam.AlignedSegment, int, bool]]:
     """Yield ``(alignment, n_hits, is_primary)`` for every mapped alignment."""
+    import pysam  # here so that the app still starts where pysam is not installed
+
     with pysam.AlignmentFile(str(bam_file), "rb") as bam:
         first = next((r for r in bam if not r.is_unmapped), None)
     if first is None:
