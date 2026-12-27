@@ -131,6 +131,41 @@ def test_uncountable_sample_stops_counting(tmp_path, library):
     assert any("S2" in e.value for e in app.error)
 
 
+@needs_tools
+def test_reference_set(tmp_path, monkeypatch):
+    """Align to a set chosen on the page, then count miRNAs and RNA types."""
+    from config import config
+    from srnatlas.core.reference_sets import build_reference_set
+
+    rng = random.Random(4)
+    mirna, trna, flank = ("".join(rng.choice("ACGT") for _ in range(n)) for n in (22, 76, 25))
+    files = {"hairpin": f">mir-1\n{flank}{mirna}{flank}\n", "mature": f">miR-1\n{mirna}\n", "other": f">tRNA|x\n{trna}\n"}
+    for kind, text in files.items():
+        files[kind] = tmp_path / f"{kind}.fa"
+        files[kind].write_text(text)
+    monkeypatch.setattr(config.paths, "reference_dir", tmp_path / "references")
+    build_reference_set("toy", tmp_path / "references" / "sets", **files)
+    reads = [mirna] * 60 + [mirna + flank[0]] * 20 + [trna[:30]] * 15 + [rc(trna[:30])] * 5
+    fastq = tmp_path / "S1_trimmed.fastq"
+    fastq.write_text("".join(f"@r{i}\n{s}\n+\n{'I' * len(s)}\n" for i, s in enumerate(reads)))
+
+    databases = page("database_module", "render_database_page")
+    assert any("toy" in e.label for e in databases.expander)
+    app = align(page("alignment_module", "render_alignment_page", trim_output_files=[str(fastq)]), tmp_path)
+    state = {k: app.session_state[k] for k in ("alignment_bam_files", "alignment_reference_set")}
+    app = click(page("counting_module", "render_counting_page", **state), "Count miRNAs")
+    assert app.session_state["count_matrix"].to_dict() == {"S1": {"miR-1": 80}}
+    types = app.session_state["rna_composition"]["S1"]
+    assert (types["miRNA"], types["tRNA"], types["unassigned"]) == (80, 15, 5)
+
+
+def test_let7_is_a_mirna():
+    from utils.file_handlers import categorize_rna
+
+    assert categorize_rna("hsa-let-7a-5p")[0] == "miRNA"
+    assert categorize_rna("Homo sapiens small nucleolar RNA U3")[0] == "snoRNA"
+
+
 def test_annotation_columns_are_not_samples():
     counts = pd.DataFrame({"a": [100, 1], "b": [100, 0]}, index=["x", "y"])
     annotations = pd.DataFrame({

@@ -16,9 +16,12 @@ from config import config
 from utils.file_handlers import parse_fasta_annotations
 from utils.plotting import plot_rna_type_distribution
 from utils.error_handling import ErrorClassifier, format_error_for_streamlit
+from srnatlas.core.composition import rna_composition
+from srnatlas.core.isomirs import isomir_matrix, mirna_matrix
+from srnatlas.core.reference_sets import load_reference_set
 from srnatlas.core.counting import (
     COUNTING_MODES, COUNTING_MODE_FRACTIONAL, COUNTING_MODE_PRIMARY, COUNTING_MODE_UNIQUE,
-    filter_low_counts, process_bam_files_with_stats, validate_bam_before_counting,
+    filter_low_counts, process_bam_files_with_stats, sample_name_from_bam, validate_bam_before_counting,
 )
 
 
@@ -35,6 +38,8 @@ def set_count_matrix(counts: pd.DataFrame, sample_stats: Optional[pd.DataFrame] 
     st.session_state.sample_stats = sample_stats
     st.session_state.annotated_counts = None
     st.session_state.de_results = None
+    st.session_state.isomir_counts = None
+    st.session_state.rna_composition = None
 
 
 def annotate_count_matrix(count_matrix: pd.DataFrame, annotations: pd.DataFrame) -> pd.DataFrame:
@@ -44,6 +49,53 @@ def annotate_count_matrix(count_matrix: pd.DataFrame, annotations: pd.DataFrame)
     annotated = count_matrix.join(unique)
     annotated.index.name = 'full_id'
     return annotated
+
+
+def count_with_set(bam_files: List[Path], reference_path: str) -> None:
+    """Count miRNAs, isomiRs and RNA types of samples aligned to a reference set"""
+    reference = load_reference_set(reference_path)
+    bams = {sample_name_from_bam(b): Path(b) for b in bam_files}
+    isomirs = isomir_matrix(bams, reference.hairpin, reference.mature)
+    counts = mirna_matrix(isomirs)
+    counts = counts.loc[counts.sum(axis=1).sort_values(ascending=False).index]
+    composition = rna_composition(bams, counts)
+    set_count_matrix(counts)
+    st.session_state.isomir_counts = isomirs
+    st.session_state.rna_composition = composition
+
+
+def render_set_counting(bam_files: List[Path], reference_path: str) -> None:
+    """Counting for samples aligned to a reference set"""
+    st.info("These samples were aligned to a **reference set**. Reads are counted per mature miRNA, isomiRs included. "
+            "miRNAs with identical sequences are reported together, for example `miR-1-1/miR-1-2`.")
+    if st.button("🔢 Count miRNAs", type="primary"):
+        with st.spinner("Counting..."):
+            try:
+                count_with_set(bam_files, reference_path)
+            except (ValueError, OSError) as e:
+                st.error(f"Counting failed: {e}")
+                return
+        counts = st.session_state.count_matrix
+        st.success(f"Counted {counts.shape[0]} miRNAs in {counts.shape[1]} samples. See the Count Matrix tab.")
+
+
+def render_composition() -> None:
+    """RNA types of each library"""
+    table = st.session_state.get('rna_composition')
+    if table is None:
+        return
+    import plotly.express as px
+
+    st.subheader("RNA types")
+    share = (100 * table / table.sum()).reset_index().melt('rna_type', var_name='Sample', value_name='Reads (%)')
+    st.plotly_chart(px.bar(share, x='Sample', y='Reads (%)', color='rna_type',
+                           labels={'rna_type': 'RNA type'}), width="stretch")
+    st.dataframe(table, width="stretch")
+    col1, col2 = st.columns(2)
+    col1.download_button("📥 Download RNA types", table.to_csv(), "rna_types.csv", "text/csv")
+    if st.session_state.get('isomir_counts') is not None:
+        col2.download_button("📥 Download isomiR counts", st.session_state.isomir_counts.to_csv(),
+                             "isomirs.csv", "text/csv")
 
 
 def render_counting_page():
@@ -129,6 +181,11 @@ def render_counting_input():
 
         if bam_files:
             st.info(f"Uploaded {len(bam_files)} BAM files")
+
+        reference_set = st.session_state.get('alignment_reference_set')
+        if use_alignment_bams and reference_set:
+            render_set_counting(alignment_bams, reference_set)
+            return
 
         has_bams = bam_files or use_alignment_bams
 
@@ -292,6 +349,8 @@ def render_count_matrix():
     if st.session_state.get('sample_stats') is not None:
         st.subheader("Sample Statistics")
         st.dataframe(st.session_state.sample_stats, width="stretch")
+
+    render_composition()
 
     # Top features
     st.subheader("Top Abundant Features")

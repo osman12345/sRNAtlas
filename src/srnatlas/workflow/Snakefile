@@ -50,10 +50,22 @@ rule index:
         "{SRNATLAS} index {CONFIG:q} --prefix index/reference --threads {threads}"
 
 
+rule index_other:
+    input:
+        settings["reference"].get("other", []),
+    output:
+        "index/other.fa",
+        multiext("index/other", ".1.ebwt", ".2.ebwt", ".3.ebwt", ".4.ebwt", ".rev.1.ebwt", ".rev.2.ebwt"),
+    threads: 4
+    shell:
+        "{SRNATLAS} index {CONFIG:q} --prefix index/other --threads {threads}"
+
+
 rule align:
     input:
         fastq="trimmed/{sample}.fastq.gz",
         index=rules.index.output,
+        other=rules.index_other.output if "other" in settings["reference"] else [],
     output:
         bam="alignment/{sample}_sorted.bam",
         bai="alignment/{sample}_sorted.bam.bai",
@@ -72,7 +84,7 @@ rule count:
         reference=list(settings["reference"].values()),
     output:
         "counts/counts.csv",
-        ["counts/isomirs.csv"] if "hairpin" in settings["reference"] else [],
+        ["counts/isomirs.csv", "counts/rna_types.csv"] if "hairpin" in settings["reference"] else [],
     params:
         bams=lambda w, input: [f"{s}={b}" for s, b in zip(SAMPLES, input.bams)],
     shell:

@@ -31,6 +31,7 @@ SAVEABLE_KEYS = [
     'count_matrix',
     'annotated_counts',
     'sample_stats',
+    'rna_composition',
     'metadata',
     'annotations',
 

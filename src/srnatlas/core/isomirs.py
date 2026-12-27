@@ -30,6 +30,9 @@ logger = logging.getLogger(__name__)
 #: tell them apart, so they are quantified as one feature.
 NAME_SEPARATOR = "/"
 
+#: Names of non-miRNA references are ``type|name``.
+OTHER_RNA_SEPARATOR = "|"
+
 ISOMIR_KEYS = ["mirna", "variant", "sequence"]
 
 
@@ -127,7 +130,7 @@ def count_isomirs(
     reads: Dict[str, int] = defaultdict(int)
     hits: Dict[str, set] = defaultdict(set)
     for read, _, is_primary in iter_alignments(bam_file):
-        if read.is_reverse:
+        if read.is_reverse or OTHER_RNA_SEPARATOR in read.reference_name:
             continue
         if read.reference_name not in loci:
             raise ValueError(f"{bam_file} was not aligned to these hairpins ({read.reference_name} is unknown)")

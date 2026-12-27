@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `srnatlas` package with a command line and Snakemake workflow (`docs/COMMAND_LINE.md`)
 - DE page: optional adjustment for a second factor such as batch
 - Alignment page: option for genome references (both strands)
+- Versioned reference sets for human, mouse and zebrafish (miRBase 23.1), `srnatlas reference`
+- Reads are assigned to miRNA or another RNA type, with a table of RNA types per sample
+- Counting page: miRNAs are counted from hairpin alignments, isomiRs included
 
 ### Changed
 - The alignment, post-alignment QC, counting and DE pages use the `srnatlas` package
@@ -20,7 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - With several comparisons and global FDR selected, significance uses `global_padj`
 - Requires pyDESeq2 0.5
 
+### Removed
+- RNAcentral download: its species and RNA type filters had no effect, so it returned unrelated sequences
+
 ### Fixed
+- let-7 was not recognised as a miRNA
 - All multi-mapper modes gave the same counts
 - Strand check failed correctly stranded libraries
 - Alignment resumed old results after the reference or settings changed

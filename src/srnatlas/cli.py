@@ -5,6 +5,7 @@ steps the workflow calls.
 """
 
 import argparse
+import json
 import logging
 import subprocess
 import sys
@@ -13,6 +14,7 @@ from typing import List, Optional
 
 from . import steps
 from .config import ConfigError, load_config
+from .core.reference_sets import build_reference_set, supported_species
 
 SNAKEFILE = Path(__file__).parent / "workflow" / "Snakefile"
 
@@ -41,6 +43,18 @@ def _parser() -> argparse.ArgumentParser:
         "--bams", nargs="+", required=True, metavar="SAMPLE=BAM")
     add("de", "differential expression", "counts", "outdir")
     add("provenance", "record settings and versions", "output")
+
+    known = ", ".join(f"{code} ({s['common_name']})" for code, s in supported_species().items())
+    reference = commands.add_parser(
+        "reference", help="make a reference set",
+        description=f"Make a reference set. Complete sets: {known}. Any other miRBase species code "
+                    "gives miRNAs only, unless you add --other.")
+    reference.add_argument("code", help="miRBase species code, or a name for your own files")
+    reference.add_argument("--outdir", type=Path, default=Path("references"))
+    reference.add_argument("--hairpin", type=Path, help="your own hairpin FASTA")
+    reference.add_argument("--mature", type=Path, help="your own mature miRNA FASTA")
+    reference.add_argument("--other", type=Path, help="FASTA of other RNAs, sequences named type|name")
+    reference.add_argument("--threads", type=int, default=4)
     return parser
 
 
@@ -64,6 +78,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     try:
         if args.command == "run":
             return _run(args)
+        if args.command == "reference":
+            made = build_reference_set(
+                args.code, args.outdir, args.hairpin, args.mature, args.other, args.threads)
+            print(json.dumps(made.info["sequences"], indent=2))
+            print(f"Use it in your configuration:\n\nreference:\n  set: {made.path.resolve()}")
+            return 0
         config = load_config(args.config)
         if args.command == "trim":
             steps.trim(config, args.sample, args.output, args.threads)
@@ -80,7 +100,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             steps.differential(config, args.counts, args.outdir)
         elif args.command == "provenance":
             steps.provenance(config, args.output)
-    except (ConfigError, RuntimeError, ValueError) as error:
+    except (ConfigError, OSError, RuntimeError, ValueError) as error:
         print(f"srnatlas {args.command}: {error}", file=sys.stderr)
         return 1
     return 0

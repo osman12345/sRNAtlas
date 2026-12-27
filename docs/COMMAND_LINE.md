@@ -1,16 +1,40 @@
 # Command line workflow
 
+## Reference sets
+
+Make the reference once per species:
+
+```bash
+srnatlas reference hsa --outdir references    # also: mmu (mouse), dre (zebrafish)
+```
+
+| File | Content | Source |
+|---|---|---|
+| `hairpin.fa`, `mature.fa` | miRNAs | miRBase 23.1, included in sRNAtlas |
+| `other_rna.fa` | rRNA, tRNA, snoRNA, snRNA, Y RNA and others | Ensembl 116, NCBI, RNAcentral 28 (GtRNAdb) |
+| `reference.json` | Addresses, dates and checksums | |
+
+- **Other species:** any miRBase code works, for example `srnatlas reference rno`.
+  The set then holds miRNAs only and uses the current miRBase release.
+- **Your own files:** `srnatlas reference my_name --hairpin h.fa --mature m.fa --other o.fa`.
+  Name the other RNAs `type|name`, for example `tRNA|Ala-AGC-1`.
+- An existing set is never changed. Keep one set for a whole project: names and
+  sequences differ between miRBase releases.
+
 ## Configuration
 
 ```yaml
 samples: samples.csv        # paths are relative to this file
 outdir: results
 
-reference:                  # miRNA: hairpins and mature sequences of ONE species
-  hairpin: ath_hairpin.fa
-  mature: ath_mature.fa
-# reference:                # or any other small RNA sequences (not a genome)
-#   fasta: rnacentral.fa
+reference:
+  set: references/hsa       # made with `srnatlas reference`
+# reference:                # or files: miRNAs, optionally with other RNAs
+#   hairpin: hairpin.fa
+#   mature: mature.fa
+#   other: other_rna.fa
+# reference:                # or a single FASTA, counted per sequence (not a genome)
+#   fasta: sequences.fa
 
 trimming:                   # optional; defaults shown
   adapter: TGGAATTCTCGGGTGCCAAGG
@@ -54,6 +78,7 @@ command again continues an interrupted run and repeats only what changed.
 |---|---|
 | `counts/counts.csv` | Reads per feature and sample |
 | `counts/isomirs.csv` | Reads per isomiR (miRNA references only) |
+| `counts/rna_types.csv` | Reads per RNA type; each column adds up to all trimmed reads |
 | `de/differential_expression.csv` | DESeq2 results, test against reference |
 | `de/normalized_counts.csv` | DESeq2-normalised counts |
 | `de/isomir_usage.csv` | Change in each isomiR's share of its miRNA |
@@ -66,12 +91,16 @@ command again continues an interrupted run and repeats only what changed.
 - Reads are aligned to the forward strand only.
 - A read with several equally good hits is shared between them, so each read
   counts once in total. Hits beyond `max_alignments` are not seen.
+- With other RNAs in the reference, each read is matched in this order: exactly
+  to a hairpin, exactly to another RNA, then the same with one mismatch. An exact
+  tRNA fragment is therefore not reported as a miRNA with a mismatch.
+- A read that fits a miRNA and another RNA equally well is counted as miRNA.
 - miRNA reads are aligned to hairpins and assigned to the mature miRNA they
   overlap, allowing the start to differ by 2 nt and the end by 4 nt.
 - Mature miRNAs with identical sequences cannot be told apart and are reported
-  as one feature, for example `ath-miR156a-5p/ath-miR156b-5p`.
+  as one feature, for example `hsa-miR-X-5p/hsa-miR-Y-5p`.
 
 ## Not included yet
 
-UMI deduplication, contaminant filtering, genome alignment, novel miRNA
+UMI deduplication, genome alignment, novel miRNA
 annotation, target prediction and enrichment.

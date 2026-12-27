@@ -83,7 +83,7 @@ The platform integrates established bioinformatics tools (Bowtie, Samtools, Cuta
 | **📁 Project** | Organize your analysis | Sample management, metadata, save/load projects |
 | **📊 Quality Control** | Assess read quality | Size distribution, quality scores, contamination check |
 | **✂️ Trimming** | Remove adapters | Cutadapt integration, preset adapters, length filtering |
-| **🗄️ Databases** | Reference management | miRBase, RNAcentral, custom FASTA, index building |
+| **🗄️ Databases** | Reference sets | Human, mouse, zebrafish; other miRBase species; your own files |
 | **🔗 Alignment** | Map reads | Bowtie optimization for small RNA, multi-mapper handling |
 | **🔬 Post-Align QC** | Alignment quality | Mapping stats, strand bias, 5' nucleotide analysis |
 | **📈 Counting** | Quantification | Feature counting, count matrix generation |
@@ -229,7 +229,7 @@ Open your browser to `http://localhost:8501`
 |------|--------|--------|
 | 1 | **Quality Control** | Assess raw read quality |
 | 2 | **Trimming** | Remove adapters (select preset) |
-| 3 | **Databases** | Download miRBase + build index |
+| 3 | **Databases** | Add a species (miRNAs + other small RNAs) |
 | 4 | **Alignment** | Map reads to reference |
 | 5 | **Post-Align QC** | Verify alignment quality |
 | 6 | **Counting** | Generate count matrix |

@@ -6,6 +6,8 @@ from typing import Any, Dict
 import pandas as pd
 import yaml
 
+from .core.reference_sets import load_reference_set
+
 DEFAULTS: Dict[str, Dict[str, Any]] = {
     "trimming": {
         "adapter": "TGGAATTCTCGGGTGCCAAGG", "min_length": 18, "max_length": 35,
@@ -65,8 +67,18 @@ def load_config(path: Path) -> Dict[str, Any]:
         config[section] = {**defaults, **given}
 
     reference = config["reference"]
-    if set(reference) not in ({"hairpin", "mature"}, {"fasta"}):
-        raise ConfigError("'reference' needs either hairpin and mature (miRNA) or fasta (other small RNAs)")
+    if set(reference) == {"set"}:
+        try:
+            chosen = load_reference_set((path.parent / reference["set"]).resolve())
+        except ValueError as error:
+            raise ConfigError(str(error)) from error
+        reference = {"hairpin": chosen.hairpin, "mature": chosen.mature}
+        if chosen.other:
+            reference["other"] = chosen.other
+        config["reference_info"] = chosen.info
+        config["reference"] = reference
+    if set(reference) not in ({"hairpin", "mature"}, {"hairpin", "mature", "other"}, {"fasta"}):
+        raise ConfigError("'reference' needs one of: set; hairpin and mature (other is optional); fasta")
     for key in reference:
         reference[key] = str((path.parent / reference[key]).resolve())
         if not Path(reference[key]).is_file():

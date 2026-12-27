@@ -423,7 +423,9 @@ def categorize_rna(description: str) -> Tuple[str, str]:
     desc_lower = str(description).lower()
 
     # miRNA
-    if any(p in desc_lower for p in ['mir-', '-mir', 'mirna', 'microrna']):
+    # Some of the first miRNAs have names without 'miR'
+    if (any(p in desc_lower for p in ['mir-', '-mir', 'mirna', 'microrna'])
+            or re.search(r'\b(let-7|lin-4|lsy-6|bantam)', desc_lower)):
         return 'miRNA', description
 
     # lncRNA
@@ -447,11 +449,11 @@ def categorize_rna(description: str) -> Tuple[str, str]:
         return 'rRNA', 'rRNA'
 
     # snoRNA
-    if 'snorna' in desc_lower or 'small_nucleolar' in desc_lower:
+    if 'snorna' in desc_lower or 'nucleolar' in desc_lower:
         return 'snoRNA', 'snoRNA'
 
     # snRNA
-    if 'snrna' in desc_lower or 'small_nuclear' in desc_lower:
+    if 'snrna' in desc_lower or 'small_nuclear' in desc_lower or 'spliceosomal' in desc_lower:
         return 'snRNA', 'snRNA'
 
     # siRNA

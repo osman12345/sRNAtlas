@@ -1,0 +1,22 @@
+# Sources of the non-miRNA sequences of each supported species.
+# tRNAs are selected by taxid from the RNAcentral copy of GtRNAdb.
+# miRNAs come from the miRBase files in mirbase/.
+# To add a species: add its miRBase code here and its two files to mirbase/.
+hsa:
+  name: Homo sapiens
+  common_name: human
+  taxid: 9606
+  ensembl_ncrna: https://ftp.ensembl.org/pub/release-116/fasta/homo_sapiens/ncrna/Homo_sapiens.GRCh38.ncrna.fa.gz
+  rrna: [NR_046235.3]                 # 45S precursor: 18S, 5.8S and 28S
+mmu:
+  name: Mus musculus
+  common_name: mouse
+  taxid: 10090
+  ensembl_ncrna: https://ftp.ensembl.org/pub/release-116/fasta/mus_musculus/ncrna/Mus_musculus.GRCm39.ncrna.fa.gz
+  rrna: [NR_046233.2]                 # 45S precursor
+dre:
+  name: Danio rerio
+  common_name: zebrafish
+  taxid: 7955
+  ensembl_ncrna: https://ftp.ensembl.org/pub/release-116/fasta/danio_rerio/ncrna/Danio_rerio.GRCz11.ncrna.fa.gz
+  rrna: [XR_015496695.1, XR_015496696.1, XR_015484629.1, XR_015484669.2]  # two forms each of 18S and 28S

@@ -77,9 +77,8 @@ def render_quick_start():
 
     ### Step 5: Set Up Reference
     1. Click **Databases** in sidebar
-    2. In **miRBase** tab, select your organism
-    3. Click **Download from miRBase**
-    4. Click **Build Bowtie Index**
+    2. In the **Reference sets** tab, add human, mouse or zebrafish
+    3. For another species, enter its miRBase code, or use your own miRNA files
 
     ### Step 6: Align Reads
     1. Click **Alignment** in sidebar
@@ -146,8 +145,8 @@ def render_pipeline_guide():
              │
              ▼
     ┌─────────────────┐
-    │  Reference      │ ← miRBase, RNAcentral, or custom
-    │  Database       │   (Build Bowtie index)
+    │  Reference      │ ← Reference set (miRNAs and
+    │  Database       │   other RNAs) or your own files
     └────────┬────────┘
              │
              ▼
@@ -358,20 +357,17 @@ def render_module_reference():
         **Purpose:** Set up reference sequences for alignment.
 
         **Sources:**
-        - **miRBase**: Mature miRNA sequences
-        - **RNAcentral**: Comprehensive ncRNA database
-        - **Custom**: Your own FASTA files
+        - **Reference sets** (recommended): human, mouse and zebrafish, with
+          miRBase miRNAs and other small RNAs (rRNA, tRNA, snoRNA and more)
+        - **Other species**: miRNAs only, from the current miRBase release
+        - **Your own miRNA files**: hairpins, mature sequences and optional other RNAs
+        - **Single FASTA**: any sequences, counted one by one
 
-        **Index Building:**
-        1. Download/upload reference FASTA
-        2. Click "Build Bowtie Index"
-        3. Wait for completion (1-5 minutes)
+        Bowtie indexes are built with the set. Each set records its sources,
+        release numbers and dates in `reference.json`.
 
-        **Organism Codes (miRBase):**
-        - hsa = Human
-        - mmu = Mouse
+        **Examples of miRBase codes:**
         - rno = Rat
-        - dre = Zebrafish
         - dme = Drosophila
         - cel = C. elegans
         - ath = Arabidopsis
@@ -867,19 +863,14 @@ def render_faq():
         - Novel/unannotated small RNAs
         """)
 
-    with st.expander("What is the difference between miRBase and RNAcentral?"):
+    with st.expander("Which sequences are in a reference set?"):
         st.markdown("""
-        **miRBase:**
-        - Specialized miRNA database
-        - Curated mature and precursor miRNAs
-        - ~2,600 human miRNAs
-        - Best for miRNA-specific studies
+        - **miRNAs**: hairpins and mature sequences from miRBase
+        - **Other small RNAs** (human, mouse, zebrafish): from Ensembl, NCBI and
+          GtRNAdb (through RNAcentral)
 
-        **RNAcentral:**
-        - Comprehensive ncRNA database
-        - Includes miRNA, tRNA, rRNA, snoRNA, etc.
-        - Aggregates from multiple databases
-        - Best for broad small RNA studies
+        Each read goes to its best match: exact matches first, then one mismatch.
+        This keeps tRNA and rRNA fragments from being reported as miRNAs.
         """)
 
     with st.expander("What are isomiRs and why do they matter?"):
@@ -1055,7 +1046,7 @@ def render_faq():
         - Combine with miRBase for related species
 
         **Option 3: Discovery mode**
-        - Use broader reference (RNAcentral)
+        - Align to the genome of your species
         - Enable novel miRNA discovery
         - Identify unannotated small RNAs
 

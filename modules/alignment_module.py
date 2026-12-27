@@ -15,6 +15,8 @@ from config import config
 from utils.error_handling import ErrorClassifier, format_error_for_streamlit
 from utils.file_handlers import validate_safe_path
 from srnatlas.core import alignment as core_alignment
+from srnatlas.core.composition import align_by_priority
+from srnatlas.core.reference_sets import ReferenceSet, list_reference_sets, load_reference_set
 from srnatlas.core.alignment import (
     check_bowtie_installed, check_samtools_installed, prepare_reference, sample_name_from_fastq,
 )
@@ -51,6 +53,21 @@ def run_alignment(fastq_file: Path, index_prefix: Path, output_dir: Path, settin
         strata=settings.strata,
         forward_only=settings.forward_only,
     )
+
+
+def align_to_set(fastq_file: Path, reference: ReferenceSet, output_dir: Path) -> Dict:
+    """Align one sample to a reference set: miRNAs first, then other RNAs"""
+    fastq_file = validate_safe_path(fastq_file, must_exist=True)
+    output_dir = validate_safe_path(output_dir)
+    settings = config.alignment
+    hairpins = reference.path / "hairpin"
+    if reference.other is None:
+        return core_alignment.run_alignment(
+            fastq_file, hairpins, output_dir, threads=settings.threads,
+            mismatches=settings.mismatches, max_alignments=settings.max_alignments)
+    return align_by_priority(
+        fastq_file, hairpins, reference.path / "other_rna", output_dir, threads=settings.threads,
+        mismatches=settings.mismatches, max_alignments=settings.max_alignments)
 
 
 def alignment_signature(index_prefix: str, settings) -> Dict:
@@ -147,14 +164,29 @@ def render_alignment_setup():
 
     ref_option = st.radio(
         "Reference Source",
-        options=["Available References", "Use existing index", "Build from FASTA", "Go to Database Downloads"]
+        options=["Reference set (recommended)", "Single FASTA", "Use existing index", "Build from FASTA"]
     )
 
-    if ref_option == "Go to Database Downloads":
-        st.info("👉 Go to **🗄️ Databases** in the sidebar to download miRBase or RNAcentral references.")
-        return
+    if ref_option != "Reference set (recommended)":
+        st.session_state.reference_set = None
 
-    if ref_option == "Available References":
+    if ref_option == "Reference set (recommended)":
+        sets = {str(s.path): s for s in list_reference_sets(Path(config.paths.reference_dir) / "sets")}
+        if not sets:
+            st.session_state.reference_set = None
+            st.session_state.reference_index = None
+            st.warning("No reference set yet. Add a species on the **🗄️ Databases** page.")
+        else:
+            chosen = st.selectbox("Species", options=list(sets), format_func=lambda p: sets[p].label)
+            st.session_state.reference_set = chosen
+            st.session_state.reference_index = str(Path(chosen) / "hairpin")
+            st.session_state.reference_fasta = str(sets[chosen].mature)
+            if sets[chosen].other is None:
+                st.warning("This set has no other RNAs, so tRNA or rRNA fragments that resemble miRNAs are not removed.")
+            st.caption("Reads are matched exactly to miRNA hairpins, then exactly to other RNAs, and only then "
+                       "with mismatches. Of the settings below, threads, mismatches and max alignments apply.")
+
+    elif ref_option == "Single FASTA":
         # Get reference manager
         from utils.reference_manager import get_reference_manager
         ref_manager = get_reference_manager()
@@ -519,6 +551,9 @@ def render_run_alignment():
             if st.session_state.get('alignment_signature') == signature:
                 results = dict(st.session_state.get('alignment_results') or {})
             st.session_state.alignment_signature = signature
+            set_path = st.session_state.get('reference_set')
+            reference_set = load_reference_set(set_path) if set_path else None
+            st.session_state.alignment_reference_set = set_path
             st.session_state._alignment_running = True
 
             total = len(fastq_files)
@@ -542,11 +577,14 @@ def render_run_alignment():
                 status_text.text(f"Aligning {Path(fastq).name}... ({i+1}/{total})")
 
                 try:
-                    result = run_alignment(
-                        fastq,
-                        Path(st.session_state.reference_index),
-                        output_path
-                    )
+                    if reference_set:
+                        result = align_to_set(fastq, reference_set, output_path)
+                    else:
+                        result = run_alignment(
+                            fastq,
+                            Path(st.session_state.reference_index),
+                            output_path
+                        )
                     results[result['sample']] = result
                 except Exception as e:
                     results[sample_name] = {
