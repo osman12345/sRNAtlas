@@ -90,7 +90,7 @@ The platform integrates established bioinformatics tools (Bowtie, Samtools, Cuta
 | **🧬 DE Analysis** | Differential expression | pyDESeq2, volcano plots, heatmaps, PCA |
 | **🔍 Novel miRNA** | Discovery | Identify unannotated small RNAs |
 | **🧫 isomiR** | Variant analysis | Detect isoforms, differential usage, arm switching |
-| **🎯 Targets** | Target prediction | psRNATarget (plants), miRanda (animals) |
+| **🎯 Targets** | Target prediction | TargetScan (human, mouse, zebrafish), seed sites or miRanda in your own 3' UTRs |
 | **🧬 GO/Pathway** | Enrichment | Gene Ontology, KEGG pathway analysis |
 | **⚡ Batch** | Automation | Full pipeline batch processing |
 | **📋 Reports** | Export | HTML reports, figure export |
@@ -437,7 +437,6 @@ sRNAtlas/
 │   ├── error_handling.py    # Error classification & diagnostics
 │   ├── qc_scorecard.py      # QC scoring with thresholds
 │   ├── provenance.py        # Reproducibility tracking
-│   ├── miranda.py           # miRanda target prediction
 │   └── ...
 ├── config/
 │   └── settings.py          # Configuration

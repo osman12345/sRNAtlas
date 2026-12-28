@@ -259,3 +259,28 @@ def test_demo_reads_select_adapter(tmp_path, monkeypatch):
     state = {k: home.session_state[k] for k in ("project_fastq_files", "project_fastq_names", "sample_metadata")}
     trimming = page("trimming_module", "render_trimming_page", **state)
     assert trimming.session_state["trim_adapter_3"] == demo.ADAPTER
+
+
+def test_from_mirnas_to_target_genes(monkeypatch):
+    """Demo counts: annotation, targets and genes for GO without uploading anything."""
+    import modules.mirna_lookup as lookup
+    from srnatlas.core import demo
+
+    result = pd.DataFrame({"log2FoldChange": [1.8, -2.0], "padj": [1e-9, 1e-3], "pvalue": [1e-10, 1e-4],
+                           "baseMean": [200, 50]}, index=["hsa-miR-210-3p", "hsa-miR-22-3p"])
+    state = {"count_matrix": demo.demo_counts(), "de_results": {"results": {"a_vs_b": result}}}
+    annotation = page("counting_module", "render_annotation", **state)
+    assert any("annotated automatically" in s.value for s in annotation.success)
+
+    table = pd.DataFrame({"seed": ["UGUGCGU", "UGUGCGU", "AGCUGCC", "GAGGUAG"], "Target": list("ABCD"),
+                          "Gene_ID": ["E1", "E2", "E3", "E4"], "Sites": 1, "Score": [-0.9, -0.1, -0.5, -0.5]})
+    monkeypatch.setattr(lookup.targets, "targetscan_file", lambda *a: Path(__file__))
+    monkeypatch.setattr(lookup, "_load", lambda *a: table)
+    app = click(page("target_prediction_module", "render_target_prediction_page", **state), "Predict Targets")
+    found = app.session_state["target_results"]
+    assert found[["miRNA", "Target"]].values.tolist() == [["hsa-miR-210-3p", "A"], ["hsa-miR-22-3p", "C"]]
+
+    for extra in ({}, {"target_results": found, "target_results_species": "hsa"}):
+        app = page("enrichment_module", "render_enrichment_page", **state, **extra)
+        assert app.session_state["enrichment_genes"] == ["E1", "E3"]
+        assert app.session_state["enrichment_background"] == ["E1", "E2", "E3", "E4"]

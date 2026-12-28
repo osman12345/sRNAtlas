@@ -287,7 +287,7 @@ def render_home():
         ### 🔬 DE & Target Analysis
         - pyDESeq2 analysis
         - miRNA target prediction
-        - psRNATarget integration
+        - TargetScan predictions
         - GO/KEGG enrichment
         """)
 
@@ -340,7 +340,7 @@ def render_home():
     features = [
         ("🧬 Multi-organism", "Human, mouse, zebrafish and other miRBase species"),
         ("✂️ Adapter Trimming", "Cutadapt with common presets"),
-        ("🎯 Target Prediction", "psRNATarget & local seed matching"),
+        ("🎯 Target Prediction", "TargetScan, seed sites and miRanda"),
         ("📊 Interactive Plots", "Plotly-powered visualizations"),
         ("⚡ Batch Processing", "Automate full pipeline"),
         ("💾 Project Management", "Save/load analysis sessions"),

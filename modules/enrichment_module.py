@@ -12,7 +12,10 @@ import sys
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from config import config
-from srnatlas.core.differential import significance_column
+from modules.mirna_lookup import choose_significant, sequences_of, targetscan_table
+from srnatlas.core import enrichment, targets
+from srnatlas.core.mirnas import species_code
+from srnatlas.core.reference_sets import supported_species
 from utils.plotting import plot_enrichment_dotplot
 
 
@@ -26,6 +29,7 @@ SUPPORTED_ORGANISMS = {
     'Glycine max': {'gprofiler': 'gmax', 'kegg': 'gmx'},
     'Homo sapiens': {'gprofiler': 'hsapiens', 'kegg': 'hsa'},
     'Mus musculus': {'gprofiler': 'mmusculus', 'kegg': 'mmu'},
+    'Danio rerio': {'gprofiler': 'drerio', 'kegg': 'dre'},
     'Drosophila melanogaster': {'gprofiler': 'dmelanogaster', 'kegg': 'dme'},
     'Caenorhabditis elegans': {'gprofiler': 'celegans', 'kegg': 'cel'},
 }
@@ -34,142 +38,14 @@ SUPPORTED_ORGANISMS = {
 KEGG_ORGANISMS = {k: v['kegg'] for k, v in SUPPORTED_ORGANISMS.items()}
 
 
-def run_gprofiler_enrichment(
-    genes: List[str],
-    organism: str = 'athaliana',
-    sources: List[str] = ['GO:BP', 'GO:MF', 'GO:CC', 'KEGG'],
-    background: Optional[List[str]] = None
-) -> Dict:
-    """
-    Run enrichment analysis using g:Profiler API (cached wrapper)
-
-    Args:
-        genes: List of gene IDs
-        organism: Organism code (e.g., 'athaliana', 'hsapiens')
-        sources: Data sources to query
-        background: Background gene list
-
-    Returns:
-        Dictionary with enrichment results
-    """
-    # Convert to hashable types for caching
-    genes_tuple = tuple(sorted(genes))
-    sources_tuple = tuple(sorted(sources))
-    bg_tuple = tuple(sorted(background)) if background else None
-    return _run_gprofiler_enrichment_cached(genes_tuple, organism, sources_tuple, bg_tuple)
-
-
 @st.cache_data(show_spinner="Running g:Profiler enrichment...", ttl=7200)
-def _run_gprofiler_enrichment_cached(
-    genes_tuple: tuple,
-    organism: str,
-    sources_tuple: tuple,
-    background_tuple: Optional[tuple]
-) -> Dict:
-    """Cached implementation of g:Profiler enrichment"""
-    try:
-        from gprofiler import GProfiler
-    except ImportError:
-        return {
-            'status': 'error',
-            'error': 'gprofiler-official not installed. Install with: pip install gprofiler-official'
-        }
-
-    genes = list(genes_tuple)
-    sources = list(sources_tuple)
-    background = list(background_tuple) if background_tuple else None
-
-    try:
-        gp = GProfiler(return_dataframe=True)
-
-        results = gp.profile(
-            organism=organism,
-            query=genes,
-            background=background,
-            sources=sources,
-            user_threshold=0.05,
-            all_results=False,
-            ordered=False,
-            no_iea=False,
-            combined=False
-        )
-
-        if results.empty:
-            return {
-                'status': 'success',
-                'results': {},
-                'message': 'No significant enrichment found'
-            }
-
-        # Organize results by source
-        organized = {}
-        for source in results['source'].unique():
-            source_df = results[results['source'] == source].copy()
-            organized[source] = source_df
-
-        return {
-            'status': 'success',
-            'results': organized
-        }
-
-    except Exception as e:
-        return {
-            'status': 'error',
-            'error': str(e)
-        }
-
-
-def extract_target_genes(
-    de_results: pd.DataFrame,
-    mirna_targets: Optional[pd.DataFrame] = None,
-    padj_threshold: float = 0.05,
-    lfc_threshold: float = 0.585,
-    direction: str = 'both'
-) -> List[str]:
-    """
-    Extract target genes for enrichment analysis
-
-    For miRNAs, this would involve finding their target genes.
-    For other ncRNAs, this extracts the significant ones directly.
-
-    Args:
-        de_results: DE results DataFrame
-        mirna_targets: Optional miRNA-target mapping
-        padj_threshold: FDR threshold
-        lfc_threshold: Log2FC threshold
-        direction: 'up', 'down', or 'both'
-
-    Returns:
-        List of gene IDs for enrichment
-    """
-    padj_col = significance_column(de_results)
-    lfc_col = 'log2FoldChange' if 'log2FoldChange' in de_results.columns else 'lfc'
-
-    # Filter by significance
-    sig_mask = de_results[padj_col] < padj_threshold
-
-    if direction == 'up':
-        sig_mask = sig_mask & (de_results[lfc_col] > lfc_threshold)
-    elif direction == 'down':
-        sig_mask = sig_mask & (de_results[lfc_col] < -lfc_threshold)
-    else:  # both
-        sig_mask = sig_mask & (de_results[lfc_col].abs() > lfc_threshold)
-
-    sig_genes = de_results[sig_mask].index.tolist()
-
-    # If miRNA targets provided, map miRNAs to their targets
-    if mirna_targets is not None and len(sig_genes) > 0:
-        target_genes = []
-        for mirna in sig_genes:
-            if mirna in mirna_targets.index:
-                targets = mirna_targets.loc[mirna, 'targets']
-                if isinstance(targets, str):
-                    target_genes.extend(targets.split(','))
-                elif isinstance(targets, list):
-                    target_genes.extend(targets)
-        return list(set(target_genes))
-
-    return sig_genes
+def _enrichment_cached(genes: tuple, organism: str, sources: tuple, background: Optional[tuple],
+                       threshold: float) -> Dict:
+    result = enrichment.run_gprofiler_enrichment(
+        list(genes), organism, list(sources), list(background) if background else None, threshold)
+    if result['status'] != 'success':
+        raise RuntimeError(result['error'])  # errors must not be cached
+    return result
 
 
 def render_enrichment_page():
@@ -200,115 +76,95 @@ def render_enrichment_page():
         render_enrichment_results()
 
 
+def choose_target_genes(found: pd.DataFrame) -> List[str]:
+    """Pick miRNAs and return the genes they target"""
+    available = found['miRNA'].unique().tolist()
+    chosen = st.multiselect(
+        "miRNAs", options=available, default=available[:5],
+        help="Many miRNAs together target most genes, and then no pathway stands out. Choose a few.")
+    found = found[found['miRNA'].isin(chosen)]
+    ids = 'Gene_ID' if 'Gene_ID' in found.columns else 'Target'
+    if chosen:
+        numbers = found.groupby('miRNA')[ids].nunique().reindex(chosen)
+        st.caption("Target genes: " + ", ".join(f"{name} {number}" for name, number in numbers.items()))
+        with st.expander("View target genes"):
+            st.dataframe(found, hide_index=True, width="stretch")
+    return found[ids].astype(str).unique().tolist()
+
+
+def read_list(uploaded) -> List[str]:
+    return [g.strip() for g in uploaded.getvalue().decode('utf-8').splitlines() if g.strip()]
+
+
 def render_enrichment_input():
-    """Render enrichment input section"""
+    """Choose the genes to test and the genes to compare them with"""
     st.subheader("Input Gene List")
+    st.caption("GO and KEGG describe genes, not miRNAs, so the predicted target genes are tested.")
 
-    input_source = st.radio(
+    predicted = st.session_state.get('target_results')
+    has_targets = isinstance(predicted, pd.DataFrame) and {'miRNA', 'Target'} <= set(predicted.columns) \
+        and len(predicted) > 0
+    source = st.radio(
         "Gene List Source",
-        options=["From DE Results", "Upload Gene List", "Manual Entry"]
-    )
+        options=(["From the Targets page"] if has_targets else [])
+        + ["From DE Results", "Upload Gene List", "Manual Entry"])
 
-    if input_source == "From DE Results":
+    genes, code, table = [], None, None
+    if source == "From the Targets page":
+        code = st.session_state.get('target_results_species')
+        genes = choose_target_genes(predicted)
+        table = targetscan_table(code) if code else None
+    elif source == "From DE Results":
         if st.session_state.get('de_results') is None:
             st.warning("No DE results available. Run DE analysis first.")
-            return
-
-        results = st.session_state.de_results['results']
-
-        comparison = st.selectbox(
-            "Select Comparison",
-            options=list(results.keys())
-        )
-
-        res_df = results[comparison]
-
-        col1, col2 = st.columns(2)
-
-        with col1:
-            padj_threshold = st.slider("FDR Threshold", 0.01, 0.20, 0.05, 0.01)
-            lfc_threshold = st.slider("LFC Threshold", 0.0, 2.0, 0.585, 0.1)
-
-        with col2:
-            direction = st.selectbox(
-                "Direction",
-                options=["Both", "Up-regulated", "Down-regulated"]
-            )
-
-        # Extract genes
-        direction_map = {"Both": "both", "Up-regulated": "up", "Down-regulated": "down"}
-        genes = extract_target_genes(
-            res_df,
-            padj_threshold=padj_threshold,
-            lfc_threshold=lfc_threshold,
-            direction=direction_map[direction]
-        )
-
-        st.info(f"Selected {len(genes)} genes for enrichment analysis")
-
-        if genes:
-            with st.expander("View Gene List"):
-                st.text('\n'.join(genes[:100]))
-                if len(genes) > 100:
-                    st.text(f"... and {len(genes) - 100} more")
-
-            st.session_state.enrichment_genes = genes
-
-    elif input_source == "Upload Gene List":
-        gene_file = st.file_uploader(
-            "Upload gene list (one gene per line)",
-            type=['txt', 'csv']
-        )
-
-        if gene_file:
-            content = gene_file.getvalue().decode('utf-8')
-            genes = [g.strip() for g in content.split('\n') if g.strip()]
-            st.info(f"Loaded {len(genes)} genes")
-            st.session_state.enrichment_genes = genes
-
-    else:  # Manual Entry
-        genes_text = st.text_area(
-            "Enter genes (one per line)",
-            height=200
-        )
-
-        if genes_text:
-            genes = [g.strip() for g in genes_text.split('\n') if g.strip()]
-            st.info(f"Entered {len(genes)} genes")
-            st.session_state.enrichment_genes = genes
-
-    # Background genes (optional)
-    st.divider()
-    st.subheader("Background Genes (Optional)")
-
-    use_background = st.checkbox("Use custom background")
-
-    if use_background:
-        bg_source = st.radio(
-            "Background Source",
-            options=["All detected genes", "Upload list"]
-        )
-
-        if bg_source == "All detected genes":
-            counts = st.session_state.get('count_matrix')
-            if counts is not None:
-                background = counts.index.tolist()
-                st.info(f"Using {len(background)} genes as background")
-                st.session_state.enrichment_background = background
-            else:
-                st.warning("No count matrix available")
         else:
-            bg_file = st.file_uploader(
-                "Upload background gene list",
-                type=['txt', 'csv'],
-                key='bg_upload'
-            )
+            names = choose_significant()
+            sequences = sequences_of(names)
+            code = species_code(sequences)
+            if not names:
+                st.info("Nothing passes these thresholds.")
+            elif code:
+                st.info(f"{len(names)} significant miRNAs")
+                table = targetscan_table(code)
+                if table is not None:
+                    max_score = st.slider("Maximum TargetScan score", -1.0, 0.0, -0.2, 0.05,
+                                          help="More negative means stronger predicted repression")
+                    found = targets.targetscan_targets(sequences, table, max_score)
+                    if found.empty:
+                        st.warning("TargetScan has no targets for these miRNAs with this score.")
+                    else:
+                        genes = choose_target_genes(found)
+            elif sequences or any('mir-' in n.lower() or 'let-7' in n.lower() for n in names):
+                st.warning("Targets are built in for human, mouse and zebrafish. For other species, "
+                           "predict targets on the **Targets** page first.")
+            else:
+                genes = names
+    elif source == "Upload Gene List":
+        uploaded = st.file_uploader("Upload gene list (one gene per line)", type=['txt', 'csv'])
+        genes = read_list(uploaded) if uploaded else []
+    else:
+        text = st.text_area("Enter genes (one per line)", height=200)
+        genes = [g.strip() for g in text.splitlines() if g.strip()]
 
-            if bg_file:
-                content = bg_file.getvalue().decode('utf-8')
-                background = [g.strip() for g in content.split('\n') if g.strip()]
-                st.info(f"Loaded {len(background)} background genes")
-                st.session_state.enrichment_background = background
+    st.session_state.enrichment_genes = genes
+    if genes:
+        st.success(f"{len(genes):,} genes selected")
+    if code:
+        st.session_state.enrichment_organism = supported_species()[code]['name']
+
+    st.divider()
+    st.subheader("Background Genes")
+    background = None
+    if table is not None:
+        background = table['Gene_ID'].unique().tolist()
+        st.markdown(f"The genes are compared with all {len(background):,} genes that have a TargetScan prediction. "
+                    "Comparing with the whole genome would favour genes with long 3' UTRs.")
+        if len(genes) > 0.25 * len(background):
+            st.warning("More than a quarter of all these genes are selected. Choose fewer miRNAs or a stricter score.")
+    elif st.checkbox("Use custom background"):
+        uploaded = st.file_uploader("Upload background gene list", type=['txt', 'csv'], key='bg_upload')
+        background = read_list(uploaded) if uploaded else None
+    st.session_state.enrichment_background = background
 
 
 def render_run_enrichment():
@@ -326,8 +182,8 @@ def render_run_enrichment():
     # Organism selection
     organism = st.selectbox(
         "Organism",
-        options=list(KEGG_ORGANISMS.keys()),
-        index=0
+        options=list(KEGG_ORGANISMS),
+        index=list(KEGG_ORGANISMS).index(st.session_state.get('enrichment_organism', 'Homo sapiens'))
     )
 
     # Analysis options
@@ -365,16 +221,20 @@ def render_run_enrichment():
             if run_kegg:
                 sources.append('KEGG')
 
-            result = run_gprofiler_enrichment(
-                genes=genes,
-                organism=org_code,
-                sources=sources,
-                background=background
-            )
+            if not sources:
+                st.error("Choose at least one source.")
+                return
+            try:
+                result = _enrichment_cached(
+                    tuple(sorted(genes)), org_code, tuple(sources),
+                    tuple(sorted(background)) if background else None, pvalue_cutoff)
+            except RuntimeError as error:
+                result = {'status': 'error', 'error': str(error)}
 
             if result['status'] == 'success':
                 st.session_state.enrichment_results = result
-                st.success("Enrichment analysis complete!")
+                st.success(f"Enrichment analysis complete! g:Profiler recognised "
+                           f"{result['recognised']:,} of {len(genes):,} genes.")
 
                 # Summary
                 if result.get('results'):

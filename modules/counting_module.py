@@ -16,6 +16,8 @@ from config import config
 from utils.file_handlers import parse_fasta_annotations
 from utils.plotting import plot_rna_type_distribution
 from utils.error_handling import ErrorClassifier, format_error_for_streamlit
+from modules.mirna_lookup import reference_directory
+from srnatlas.core.mirnas import annotate_mirnas
 from srnatlas.core.composition import rna_composition
 from srnatlas.core.isomirs import isomir_matrix, mirna_matrix
 from srnatlas.core.reference_sets import load_reference_set
@@ -40,6 +42,8 @@ def set_count_matrix(counts: pd.DataFrame, sample_stats: Optional[pd.DataFrame] 
     st.session_state.de_results = None
     st.session_state.isomir_counts = None
     st.session_state.rna_composition = None
+    st.session_state.target_results = None
+    st.session_state.enrichment_results = None
 
 
 def annotate_count_matrix(count_matrix: pd.DataFrame, annotations: pd.DataFrame) -> pd.DataFrame:
@@ -381,6 +385,13 @@ def render_count_matrix():
     )
 
 
+@st.cache_data(show_spinner=False, max_entries=8)
+def known_mirnas(names: tuple, reference: Optional[Path]) -> pd.DataFrame:
+    """Annotation of the miRNAs from the reference set in use, or else from miRBase"""
+    found = annotate_mirnas(names, reference)
+    return found if len(found) else annotate_mirnas(names)
+
+
 def render_annotation():
     """Render annotation section"""
     st.subheader("RNA Annotation")
@@ -390,6 +401,16 @@ def render_annotation():
         return
 
     counts = st.session_state.count_matrix
+
+    known = known_mirnas(tuple(counts.index.astype(str)), reference_directory())
+    if len(known):
+        st.success(f"{len(known):,} of {len(counts):,} rows are known miRNAs and are annotated automatically. "
+                   "There is nothing to upload.")
+        st.dataframe(known, hide_index=True, width="stretch")
+        st.download_button("📥 Download counts with annotation", annotate_count_matrix(counts, known).to_csv(),
+                           "annotated_mirna_counts.csv", "text/csv")
+        if not st.checkbox("Use my own annotation file instead"):
+            return
 
     annotation_option = st.radio(
         "Annotation Source",

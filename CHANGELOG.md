@@ -24,12 +24,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - With several comparisons and global FDR selected, significance uses `global_padj`
 - Requires pyDESeq2 0.5
 
+- Targets page: TargetScan predictions for human, mouse and zebrafish; miRNA sequences are found automatically
+- GO/Pathway page: tests the target genes of the miRNAs against all genes with a TargetScan prediction; zebrafish added
+- Annotation tab: known miRNAs are annotated automatically
+
 ### Removed
+- psRNATarget submission: its address no longer exists. The Targets page prepares the sequences for the website
 - RNAcentral download: its species and RNA type filters had no effect, so it returned unrelated sequences
 
 ### Fixed
 - Quality trimming ran before adapter removal and could leave one or two adapter bases on a read
 - Trimming page: adapter error rate, *Trim N bases* and *Discard reads without adapter* had no effect
+- GO/Pathway page: miRNA names were sent as genes, which always gave "No significant enrichment"; the P-value cutoff had no effect
+- miRanda results were never read, so no target was ever found
+- Local seed matching searched with the wrong end of the miRNA
 - let-7 was not recognised as a miRNA
 - All multi-mapper modes gave the same counts
 - Strand check failed correctly stranded libraries

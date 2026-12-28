@@ -47,6 +47,7 @@ SAVEABLE_KEYS = [
     # Target prediction
     'target_results',
     'target_mirna_seqs',
+    'target_results_species',
 
     # Trimming
     'trim_stats',

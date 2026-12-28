@@ -51,6 +51,7 @@ def run_gprofiler_enrichment(
                          precision, recall, term_id, source, effective_domain_size]
                         Empty dict if no significant results found.
             - "message": (optional) Additional information if status is "success" and no results.
+            - "recognised": Number of input genes g:Profiler knows
             - "error": (optional) Error message if status is "error".
 
     Raises:
@@ -107,11 +108,21 @@ def run_gprofiler_enrichment(
             combined=False,
         )
 
+        failed = set(gp.meta["genes_metadata"]["failed"])
+        recognised = len(set(genes) - failed)
+        if not recognised:
+            return {
+                "status": "error",
+                "error": f"g:Profiler knows none of these genes in {organism}, for example {genes[0]}. "
+                         "Check the organism. miRNA names cannot be used, only their target genes.",
+            }
+
         if results.empty:
             logger.info("No significant enrichment found")
             return {
                 "status": "success",
                 "results": {},
+                "recognised": recognised,
                 "message": "No significant enrichment found",
             }
 
@@ -129,6 +140,7 @@ def run_gprofiler_enrichment(
         return {
             "status": "success",
             "results": organized,
+            "recognised": recognised,
         }
 
     except Exception as e:

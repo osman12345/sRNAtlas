@@ -497,16 +497,13 @@ def render_module_reference():
         **Purpose:** Identify potential target genes for miRNAs.
 
         **Methods:**
-        - **psRNATarget**: Plant-specific target prediction
-        - **Local seed matching**: Sequence complementarity analysis
-        - **TargetScan**: Animal miRNA targets (external)
+        - **TargetScan**: published predictions for human, mouse and zebrafish. Nothing to upload.
+          miRNAs are matched by their seed (positions 2-8).
+        - **Seed sites** or **miRanda**: search in 3' UTR sequences you upload
+        - **Plants**: sequences are prepared for the psRNATarget website
 
-        **Parameters:**
-        | Parameter | Default | Description |
-        |-----------|---------|-------------|
-        | Seed region | 2-8 nt | Core binding region |
-        | Max mismatches | 3 | Allowed in seed region |
-        | Min score | 3.0 | Prediction confidence |
+        The default TargetScan score of -0.2 is a starting point. A more negative
+        score gives fewer, stronger targets.
 
         **Output:**
         - Target gene list per miRNA
