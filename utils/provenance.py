@@ -161,7 +161,7 @@ def get_tool_version(tool_name: str) -> ToolVersion:
     cmd = version_commands.get(tool_name, [tool_name, '--version'])
 
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+        result = subprocess.run(cmd, capture_output=True, text=True, errors='replace', timeout=10)
         output = result.stdout.strip() or result.stderr.strip()
         # Get first line which usually contains version
         version_line = output.split('\n')[0].strip() if output else "UNKNOWN"

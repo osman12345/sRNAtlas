@@ -1,0 +1,103 @@
+"""Load and check the run configuration."""
+
+from pathlib import Path
+from typing import Any, Dict
+
+import pandas as pd
+import yaml
+
+from .core.reference_sets import load_reference_set
+
+DEFAULTS: Dict[str, Dict[str, Any]] = {
+    "trimming": {
+        "adapter": "TGGAATTCTCGGGTGCCAAGG", "min_length": 18, "max_length": 35,
+        "quality": 20, "clip_5p": 0, "clip_3p": 0,
+    },
+    "alignment": {"mismatches": 1, "max_alignments": 50},
+    "filtering": {"min_cpm": 1.0, "min_samples": 2},
+}
+
+
+class ConfigError(ValueError):
+    """The configuration cannot be run; the message says what to change."""
+
+
+def load_samples(path: Path) -> pd.DataFrame:
+    """Sample sheet indexed by sample name; FASTQ paths are made absolute."""
+    path = Path(path)
+    if not path.is_file():
+        raise ConfigError(f"Sample sheet not found: {path}")
+    sheet = pd.read_csv(path, dtype=str)
+    missing = {"sample", "fastq"} - set(sheet.columns)
+    if missing:
+        raise ConfigError(f"{path}: missing column(s) {', '.join(sorted(missing))}")
+    if sheet[["sample", "fastq"]].isna().any().any():
+        raise ConfigError(f"{path}: every row needs a sample name and a FASTQ file")
+    bad = sheet.loc[~sheet["sample"].str.fullmatch(r"[A-Za-z0-9_.-]+"), "sample"]
+    if len(bad):
+        raise ConfigError(f"{path}: use only letters, digits, '_', '-' and '.' in sample names: {list(bad)}")
+    if sheet["sample"].duplicated().any():
+        raise ConfigError(f"{path}: sample names must be unique")
+    sheet["fastq"] = [str((path.parent / f).resolve()) for f in sheet["fastq"]]
+    absent = [f for f in sheet["fastq"] if not Path(f).is_file()]
+    if absent:
+        raise ConfigError(f"FASTQ file(s) not found: {', '.join(absent)}")
+    return sheet.set_index("sample")
+
+
+def load_config(path: Path) -> Dict[str, Any]:
+    """Read a YAML config, apply defaults and resolve paths relative to it."""
+    path = Path(path).resolve()
+    if not path.is_file():
+        raise ConfigError(f"Config file not found: {path}")
+    config = yaml.safe_load(path.read_text()) or {}
+    known = {"samples", "outdir", "reference", "de", *DEFAULTS}
+    unknown = set(config) - known
+    if unknown:
+        raise ConfigError(f"Unknown setting(s): {', '.join(sorted(unknown))}")
+    for key in ("samples", "outdir", "reference"):
+        if not config.get(key):
+            raise ConfigError(f"'{key}' is required")
+
+    for section, defaults in DEFAULTS.items():
+        given = config.get(section) or {}
+        unknown = set(given) - set(defaults)
+        if unknown:
+            raise ConfigError(f"Unknown setting(s) in {section}: {', '.join(sorted(unknown))}")
+        config[section] = {**defaults, **given}
+
+    reference = config["reference"]
+    if set(reference) == {"set"}:
+        try:
+            chosen = load_reference_set((path.parent / reference["set"]).resolve())
+        except ValueError as error:
+            raise ConfigError(str(error)) from error
+        reference = {"hairpin": chosen.hairpin, "mature": chosen.mature}
+        if chosen.other:
+            reference["other"] = chosen.other
+        config["reference_info"] = chosen.info
+        config["reference"] = reference
+    if set(reference) not in ({"hairpin", "mature"}, {"hairpin", "mature", "other"}, {"fasta"}):
+        raise ConfigError("'reference' needs one of: set; hairpin and mature (other is optional); fasta")
+    for key in reference:
+        reference[key] = str((path.parent / reference[key]).resolve())
+        if not Path(reference[key]).is_file():
+            raise ConfigError(f"Reference not found: {reference[key]}")
+
+    config["samples"] = str((path.parent / config["samples"]).resolve())
+    config["outdir"] = str((path.parent / config["outdir"]).resolve())
+    samples = load_samples(Path(config["samples"]))
+
+    de = config.get("de")
+    if de:
+        if set(de) - {"condition", "reference", "test", "design"} or not {"condition", "reference", "test"} <= set(de):
+            raise ConfigError("'de' needs condition, reference and test; design is optional")
+        if de["condition"] not in samples.columns:
+            raise ConfigError(f"The sample sheet has no column '{de['condition']}'")
+        de["reference"], de["test"] = str(de["reference"]), str(de["test"])
+        sizes = samples[de["condition"]].value_counts()
+        for level in (de["reference"], de["test"]):
+            if sizes.get(level, 0) < 2:
+                raise ConfigError(f"'{level}' has {sizes.get(level, 0)} sample(s); differential expression needs at least 2")
+        de.setdefault("design", f"~{de['condition']}")
+    return config

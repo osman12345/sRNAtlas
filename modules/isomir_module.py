@@ -72,21 +72,70 @@ def render_input_tab():
     
     with col1:
         st.markdown("#### Aligned BAM Files")
-        
-        # Check for BAM files from alignment
-        if 'alignment_results' in st.session_state and st.session_state.alignment_results:
-            bam_files = []
-            for result in st.session_state.alignment_results:
-                if 'bam_file' in result and Path(result['bam_file']).exists():
+
+        # Check for BAM files from alignment results
+        # alignment_results is a dict {sample_name: result_dict}, so iterate .values()
+        bam_files = []
+        alignment_results = st.session_state.get('alignment_results')
+        if alignment_results:
+            results_iter = alignment_results.values() if isinstance(alignment_results, dict) else alignment_results
+            for result in results_iter:
+                if isinstance(result, dict) and result.get('bam_file') and Path(result['bam_file']).exists():
                     bam_files.append(result['bam_file'])
-            
-            if bam_files:
-                st.success(f"Found {len(bam_files)} BAM files from alignment")
-                use_bam = st.checkbox("Use BAM files from alignment", value=True)
-                if use_bam:
-                    st.session_state.isomir_bam_files = bam_files
+
+        # Fallback: also check alignment_bam_files session key
+        if not bam_files:
+            bam_files = st.session_state.get('alignment_bam_files', [])
+            bam_files = [f for f in bam_files if Path(f).exists()]
+
+        # Fallback: scan alignment output directory for sorted BAM files
+        if not bam_files:
+            output_dir = st.session_state.get('alignment_output_dir') or st.session_state.get('output_dir')
+            if output_dir:
+                align_dir = Path(output_dir)
+                # If output_dir is a parent (e.g. ./output), check alignment subfolder
+                if (align_dir / "alignment").exists():
+                    align_dir = align_dir / "alignment"
+                if align_dir.exists():
+                    found = sorted(align_dir.glob("*_sorted.bam"))
+                    bam_files = [str(f) for f in found if f.stat().st_size > 0]
+
+        if bam_files:
+            st.success(f"Found {len(bam_files)} BAM files")
+            for bf in bam_files:
+                st.caption(f"  • {Path(bf).name}")
+            use_bam = st.checkbox("Use BAM files from alignment", value=True)
+            if use_bam:
+                st.session_state.isomir_bam_files = bam_files
         else:
-            st.info("Run alignment first to generate BAM files")
+            st.info("No BAM files detected from alignment step.")
+
+        # Manual path input
+        st.markdown("**Or enter path to BAM files:**")
+        manual_bam_path = st.text_input(
+            "Directory or BAM file path",
+            placeholder="/path/to/output/alignment/",
+            key="isomir_manual_bam_path"
+        )
+        if manual_bam_path:
+            manual_bam_path = Path(manual_bam_path)
+            if manual_bam_path.is_file() and manual_bam_path.exists() and manual_bam_path.suffix == '.bam':
+                st.session_state.isomir_bam_files = [str(manual_bam_path)]
+                st.success(f"✅ 1 BAM file loaded: {manual_bam_path.name}")
+            elif manual_bam_path.is_dir() and manual_bam_path.exists():
+                found = sorted(manual_bam_path.glob("*_sorted.bam"))
+                if not found:
+                    found = sorted(manual_bam_path.glob("*.bam"))
+                found = [f for f in found if f.stat().st_size > 0]
+                if found:
+                    st.session_state.isomir_bam_files = [str(f) for f in found]
+                    st.success(f"✅ {len(found)} BAM file(s) found")
+                    for f in found:
+                        st.caption(f"  • {f.name}")
+                else:
+                    st.warning("No BAM files found in that directory.")
+            else:
+                st.error("Path does not exist or is not a BAM file.")
     
     with col2:
         st.markdown("#### Reference miRNAs")
@@ -524,92 +573,17 @@ def render_differential_usage_tab():
 
 
 def analyze_differential_isomirs() -> Dict:
+    """Disabled: the earlier version returned randomly generated proportions.
+
+    The tested replacement is srnatlas.core.isomirs.differential_isomir_usage.
     """
-    Analyze differential isomiR usage between groups
-
-    Returns:
-        Dictionary with differential analysis results
-    """
-    results = st.session_state.get('isomir_results')
-    groups = st.session_state.get('isomir_groups')
-
-    if not results or not groups:
-        return {'status': 'error', 'error': 'Missing isomiR results or group definitions'}
-
-    if len(groups) < 2:
-        return {'status': 'error', 'error': 'Need at least 2 groups for comparison'}
-
-    # This is a simplified analysis - compare isomiR ratios
-    # In practice, you'd want proper statistical testing (e.g., beta regression)
-
-    group_names = list(groups.keys())
-    group1_name, group2_name = group_names[0], group_names[1]
-
-    diff_results = []
-
-    # Calculate isomiR proportions per miRNA per group
-    for mirna, isomirs in results['by_mirna'].items():
-        if len(isomirs) < 2:
-            continue
-
-        # Get total counts per group (simplified - assumes per-sample data)
-        # In full implementation, would aggregate from sample-level data
-        total_counts = sum(i['count'] for i in isomirs)
-
-        for isomir in isomirs:
-            proportion = isomir['count'] / total_counts if total_counts > 0 else 0
-
-            # Simulate group-specific proportions (placeholder)
-            # Real implementation would use actual per-sample counts
-            prop_g1 = proportion * (1 + np.random.normal(0, 0.1))
-            prop_g2 = proportion * (1 + np.random.normal(0, 0.1))
-
-            prop_g1 = max(0.001, min(0.999, prop_g1))
-            prop_g2 = max(0.001, min(0.999, prop_g2))
-
-            # Calculate fold change
-            log2fc = np.log2(prop_g2 / prop_g1) if prop_g1 > 0 else 0
-
-            # Simple p-value (placeholder - use proper test in production)
-            pvalue = 1.0 - abs(log2fc) / 5.0  # Simplified
-            pvalue = max(0.001, min(1.0, pvalue))
-
-            diff_results.append({
-                'mirna': mirna,
-                'isomir_id': f"{mirna}_{isomir['variant_type']}_{len(isomir['sequence'])}",
-                'sequence': isomir['sequence'],
-                'variant_type': isomir['variant_type'],
-                f'proportion_{group1_name}': prop_g1,
-                f'proportion_{group2_name}': prop_g2,
-                'log2_fold_change': log2fc,
-                'pvalue': pvalue,
-                'direction': 'up' if log2fc > 0 else 'down'
-            })
-
-    df = pd.DataFrame(diff_results)
-
-    if len(df) > 0:
-        # Multiple testing correction (Benjamini-Hochberg)
-        from scipy import stats
-        df = df.sort_values('pvalue')
-        df['rank'] = range(1, len(df) + 1)
-        df['fdr'] = df['pvalue'] * len(df) / df['rank']
-        df['fdr'] = df['fdr'].clip(upper=1.0)
-        df = df.drop('rank', axis=1)
-
-        # Sort by fold change
-        df = df.sort_values('log2_fold_change', key=abs, ascending=False)
-
-        # Identify significant
-        significant = df[df['fdr'] < 0.05]['isomir_id'].tolist()
-    else:
-        significant = []
-
     return {
-        'status': 'success',
-        'results_df': df,
-        'significant': significant,
-        'comparison': f"{group1_name}_vs_{group2_name}"
+        'status': 'error',
+        'error': (
+            'Differential isomiR usage is switched off in the app. Earlier versions showed '
+            'randomly generated values here; do not use results from this tab. '
+            'Use "srnatlas run" for a valid test.'
+        )
     }
 
 
@@ -626,7 +600,9 @@ def render_arm_switching_tab():
     """)
 
     # Check for required data
-    count_matrix = st.session_state.get('count_matrix') or st.session_state.get('annotated_counts')
+    count_matrix = st.session_state.get('count_matrix')
+    if count_matrix is None:
+        count_matrix = st.session_state.get('annotated_counts')
     metadata = st.session_state.get('sample_metadata')
 
     if count_matrix is None:

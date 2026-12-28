@@ -6,385 +6,100 @@ import streamlit as st
 import pandas as pd
 import numpy as np
 from pathlib import Path
-from collections import defaultdict
-from typing import List, Dict, Optional, Tuple
+from typing import List, Optional
 import tempfile
-import re
 
 import sys
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from config import config
-from utils.file_handlers import parse_fasta_annotations, categorize_rna
+from utils.file_handlers import parse_fasta_annotations
 from utils.plotting import plot_rna_type_distribution
-from utils.caching import hash_file
 from utils.error_handling import ErrorClassifier, format_error_for_streamlit
-
-
-def validate_bam_before_counting(bam_file: Path) -> Tuple[bool, str]:
-    """
-    Validate BAM file before attempting to read counts
-
-    Args:
-        bam_file: Path to BAM file
-
-    Returns:
-        Tuple of (is_valid, error_message)
-    """
-    import subprocess
-
-    # Check file exists
-    if not bam_file.exists():
-        return False, f"BAM file not found: {bam_file}"
-
-    # Check file has content
-    if bam_file.stat().st_size == 0:
-        return False, "BAM file is empty"
-
-    # Check BAM magic bytes
-    try:
-        with open(bam_file, 'rb') as f:
-            header = f.read(4)
-            if header[:2] != b'\x1f\x8b':
-                return False, "Invalid BAM file format (not BGZF compressed)"
-    except Exception as e:
-        return False, f"Cannot read BAM file: {e}"
-
-    # Try samtools quickcheck if available
-    try:
-        result = subprocess.run(
-            ['samtools', 'quickcheck', str(bam_file)],
-            capture_output=True,
-            text=True,
-            timeout=30
-        )
-        if result.returncode != 0:
-            return False, f"BAM file is corrupted: {result.stderr or 'quickcheck failed'}"
-    except FileNotFoundError:
-        pass  # samtools not available, skip this check
-    except subprocess.TimeoutExpired:
-        return False, "BAM validation timed out"
-
-    # Try to actually read BAM with pysam to catch BGZF errors
-    try:
-        import pysam
-        with pysam.AlignmentFile(str(bam_file), "rb") as bam:
-            # Try to read first 100 reads to verify file is readable
-            read_count = 0
-            for read in bam:
-                read_count += 1
-                if read_count >= 100:
-                    break
-            if read_count == 0:
-                return False, "BAM file contains no reads"
-    except Exception as e:
-        error_str = str(e)
-        if 'BGZF' in error_str or 'bgzf' in error_str.lower():
-            return False, f"BAM file is corrupted (BGZF error). Delete and re-run alignment."
-        return False, f"Cannot read BAM file with pysam: {e}"
-
-    return True, ""
-
-
-# Counting mode constants
-COUNTING_MODE_ALL = "all"  # Count all alignments (original behavior)
-COUNTING_MODE_UNIQUE = "unique_only"  # Only unique mappers (MAPQ > threshold)
-COUNTING_MODE_FRACTIONAL = "fractional"  # Fractional counts (1/n for n alignments)
-COUNTING_MODE_PRIMARY = "primary_only"  # Only primary alignments (SAM flag)
-
-COUNTING_MODES = {
-    COUNTING_MODE_ALL: "All alignments (count multi-mappers fully)",
-    COUNTING_MODE_UNIQUE: "Unique only (ignore multi-mappers)",
-    COUNTING_MODE_FRACTIONAL: "Fractional (1/n weight for n alignments)",
-    COUNTING_MODE_PRIMARY: "Primary only (use SAM primary flag)"
-}
-
-
-def count_reads_from_bam(
-    bam_file: Path,
-    min_mapq: int = 0,
-    counting_mode: str = COUNTING_MODE_ALL
-) -> Tuple[Dict, Dict]:
-    """
-    Extract read counts for each RNA from BAM file (cached wrapper)
-
-    Args:
-        bam_file: Path to sorted BAM file
-        min_mapq: Minimum mapping quality (0 allows multi-mappers)
-        counting_mode: How to handle multi-mappers:
-            - "all": Count all alignments (inflates multi-mapper counts)
-            - "unique_only": Only count reads with MAPQ > threshold
-            - "fractional": Each read contributes 1/n to each of n alignments
-            - "primary_only": Only count primary alignments (SAM flag)
-
-    Returns:
-        Tuple of (counts dict, stats dict)
-    """
-    file_hash = hash_file(bam_file)
-    return _count_reads_from_bam_cached(file_hash, str(bam_file), min_mapq, counting_mode)
-
-
-@st.cache_data(show_spinner=False, ttl=3600)
-def _count_reads_from_bam_cached(
-    _file_hash: str,
-    bam_file_path: str,
-    min_mapq: int = 0,
-    counting_mode: str = COUNTING_MODE_ALL
-) -> Tuple[Dict, Dict]:
-    """Cached implementation of BAM read counting with multi-mapper handling"""
-    import pysam
-
-    bam_file = Path(bam_file_path)
-
-    # Validate BAM file first
-    is_valid, error_msg = validate_bam_before_counting(bam_file)
-    if not is_valid:
-        return None, {'error': error_msg}
-
-    counts = defaultdict(float)  # Use float for fractional counting
-    total_reads = 0
-    mapped_reads = 0
-    multi_mapped_reads = 0
-    unique_reads = 0
-    filtered_reads = 0
-
-    try:
-        # Open BAM file - use iteration instead of fetch() to avoid index requirement
-        with pysam.AlignmentFile(str(bam_file), "rb") as bam:
-            # Check if BAM has any references
-            if bam.nreferences == 0:
-                return None, {'error': 'BAM file has no reference sequences. Check alignment reference.'}
-
-            # Iterate through all reads (doesn't require index)
-            for read in bam:
-                total_reads += 1
-
-                if read.is_unmapped:
-                    continue
-
-                mapped_reads += 1
-
-                # Get NH tag (number of hits) if available
-                try:
-                    nh = read.get_tag('NH')
-                except KeyError:
-                    nh = 1  # Assume unique if NH tag not present
-
-                is_multi_mapper = nh > 1
-                if is_multi_mapper:
-                    multi_mapped_reads += 1
-                else:
-                    unique_reads += 1
-
-                # Apply counting mode logic
-                if counting_mode == COUNTING_MODE_UNIQUE:
-                    # Skip multi-mappers entirely
-                    if is_multi_mapper or read.mapping_quality < min_mapq:
-                        filtered_reads += 1
-                        continue
-                    weight = 1.0
-
-                elif counting_mode == COUNTING_MODE_FRACTIONAL:
-                    # Each alignment gets 1/NH weight
-                    if read.mapping_quality < min_mapq:
-                        filtered_reads += 1
-                        continue
-                    weight = 1.0 / nh
-
-                elif counting_mode == COUNTING_MODE_PRIMARY:
-                    # Only count primary alignments
-                    if read.is_secondary or read.is_supplementary:
-                        filtered_reads += 1
-                        continue
-                    if read.mapping_quality < min_mapq:
-                        filtered_reads += 1
-                        continue
-                    weight = 1.0
-
-                else:  # COUNTING_MODE_ALL (default)
-                    # Count all alignments (original behavior)
-                    if read.mapping_quality < min_mapq:
-                        filtered_reads += 1
-                        continue
-                    weight = 1.0
-
-                # Get reference name (RNA ID from FASTA)
-                if read.reference_id >= 0:
-                    ref_name = bam.get_reference_name(read.reference_id)
-                    counts[ref_name] += weight
-
-        # Check if we got any data
-        if total_reads == 0:
-            return None, {'error': 'BAM file contains no reads'}
-
-        if mapped_reads == 0:
-            return None, {'error': f'BAM file has {total_reads} reads but none are mapped'}
-
-        if len(counts) == 0:
-            return None, {'error': f'No reads passed filters (mapped={mapped_reads}, min_mapq={min_mapq}, mode={counting_mode})'}
-
-        # Convert to int for non-fractional modes, keep float for fractional
-        if counting_mode != COUNTING_MODE_FRACTIONAL:
-            counts = {k: int(v) for k, v in counts.items()}
-
-        stats = {
-            'total_reads': total_reads,
-            'mapped_reads': mapped_reads,
-            'unmapped_reads': total_reads - mapped_reads,
-            'unique_reads': unique_reads,
-            'multi_mapped_reads': multi_mapped_reads,
-            'filtered_reads': filtered_reads,
-            'unique_rnas': len(counts),
-            'alignment_rate': 100 * mapped_reads / total_reads if total_reads > 0 else 0,
-            'multi_mapping_rate': 100 * multi_mapped_reads / mapped_reads if mapped_reads > 0 else 0,
-            'counting_mode': counting_mode
-        }
-
-        return dict(counts), stats
-
-    except Exception as e:
-        error_msg = str(e)
-        # Provide more helpful error messages
-        if 'BGZF' in error_msg or 'bgzf' in error_msg.lower():
-            error_msg = f"BAM file is corrupted or truncated. Try re-running alignment. Original error: {e}"
-        elif 'truncated' in error_msg.lower():
-            error_msg = f"BAM file appears to be truncated. Try re-running alignment. Original error: {e}"
-        elif 'no index' in error_msg.lower():
-            error_msg = f"BAM index missing. Re-run alignment to generate index. Original error: {e}"
-        return None, {'error': error_msg}
-
-
-def process_bam_files(
-    bam_files: List[Path],
-    min_mapq: int = 0,
-    counting_mode: str = COUNTING_MODE_ALL,
-    progress_callback=None
-) -> Tuple[pd.DataFrame, pd.DataFrame]:
-    """
-    Process multiple BAM files and create count matrix
-
-    Args:
-        bam_files: List of BAM file paths
-        min_mapq: Minimum mapping quality threshold
-        counting_mode: Multi-mapper handling mode
-        progress_callback: Optional callback for progress updates
-
-    Returns:
-        Tuple of (count_matrix, sample_stats)
-    """
-    all_counts = {}
-    all_stats = {}
-
-    for i, bam_file in enumerate(bam_files):
-        # Extract sample name
-        sample_name = bam_file.stem.replace('_sorted', '').replace('_rnacentral', '')
-
-        if progress_callback:
-            progress_callback(i / len(bam_files), f"Processing {sample_name}...")
-
-        counts, stats = count_reads_from_bam(bam_file, min_mapq, counting_mode)
-
-        if counts is not None:
-            all_counts[sample_name] = counts
-            all_stats[sample_name] = stats
-
-    if not all_counts:
-        return None, None
-
-    # Create count matrix
-    count_df = pd.DataFrame(all_counts).fillna(0)
-    # Only convert to int for non-fractional counting modes
-    if counting_mode != COUNTING_MODE_FRACTIONAL:
-        count_df = count_df.astype(int)
-    else:
-        count_df = count_df.round(4)  # Round fractional counts to 4 decimal places
-
-    # Sort rows by total counts (most abundant first)
-    count_df['_total'] = count_df.sum(axis=1)
-    count_df = count_df.sort_values('_total', ascending=False)
-    count_df = count_df.drop('_total', axis=1)
-
-    # Sort columns (samples) alphabetically
-    count_df = count_df[sorted(count_df.columns)]
-
-    # Create stats dataframe
-    stats_df = pd.DataFrame(all_stats).T
-    stats_df.index.name = 'sample'
-
-    return count_df, stats_df
-
-
-def annotate_count_matrix(
-    count_matrix: pd.DataFrame,
-    annotations: pd.DataFrame
-) -> pd.DataFrame:
-    """
-    Merge count matrix with RNA annotations
-
-    Args:
-        count_matrix: Count matrix with RNA IDs as index
-        annotations: Annotation dataframe
-
-    Returns:
-        Annotated count matrix
-    """
-    # Reset index for merging
-    counts_reset = count_matrix.reset_index()
-    counts_reset.columns = ['full_id'] + list(count_matrix.columns)
-
-    # Merge with annotations
-    merged = counts_reset.merge(
-        annotations,
-        on='full_id',
-        how='left'
-    )
-
-    # Set index back to full_id
-    merged = merged.set_index('full_id')
-
-    return merged
-
-
-def filter_low_counts(
-    count_matrix: pd.DataFrame,
-    min_cpm: float = 0.5,
-    min_samples: int = 2,
-    sample_cols: Optional[List[str]] = None
-) -> Tuple[pd.DataFrame, Dict]:
-    """
-    Filter low-expressed features
-
-    Args:
-        count_matrix: Count matrix
-        min_cpm: Minimum CPM threshold
-        min_samples: Minimum number of samples above threshold
-        sample_cols: List of sample column names
-
-    Returns:
-        Tuple of (filtered_matrix, filter_stats)
-    """
-    if sample_cols is None:
-        # Auto-detect sample columns (numeric only)
-        sample_cols = count_matrix.select_dtypes(include=[np.number]).columns.tolist()
-
-    # Calculate CPM
-    lib_sizes = count_matrix[sample_cols].sum()
-    cpm = count_matrix[sample_cols].div(lib_sizes) * 1e6
-
-    # Apply filter
-    keep = (cpm >= min_cpm).sum(axis=1) >= min_samples
-
-    filtered = count_matrix[keep].copy()
-
-    stats = {
-        'before': len(count_matrix),
-        'after': len(filtered),
-        'removed': len(count_matrix) - len(filtered),
-        'min_cpm': min_cpm,
-        'min_samples': min_samples
-    }
-
-    return filtered, stats
+from modules.mirna_lookup import reference_directory
+from srnatlas.core.mirnas import annotate_mirnas
+from srnatlas.core.composition import rna_composition
+from srnatlas.core.isomirs import isomir_matrix, mirna_matrix
+from srnatlas.core.reference_sets import load_reference_set
+from srnatlas.core.counting import (
+    COUNTING_MODES, COUNTING_MODE_FRACTIONAL, COUNTING_MODE_PRIMARY, COUNTING_MODE_UNIQUE,
+    filter_low_counts, process_bam_files_with_stats, sample_name_from_bam, validate_bam_before_counting,
+)
+
+
+def sample_columns(counts: pd.DataFrame) -> List[str]:
+    """Sample columns of a count table, leaving out numeric annotations such as sequence_length"""
+    annotations = st.session_state.get('annotations')
+    known = set() if annotations is None else set(annotations.columns)
+    return [c for c in counts.select_dtypes(include=[np.number]).columns if c not in known]
+
+
+def set_count_matrix(counts: pd.DataFrame, sample_stats: Optional[pd.DataFrame] = None) -> None:
+    """Store new counts and drop everything derived from the previous ones"""
+    st.session_state.count_matrix = counts
+    st.session_state.sample_stats = sample_stats
+    st.session_state.annotated_counts = None
+    st.session_state.de_results = None
+    st.session_state.isomir_counts = None
+    st.session_state.rna_composition = None
+    st.session_state.target_results = None
+    st.session_state.enrichment_results = None
+
+
+def annotate_count_matrix(count_matrix: pd.DataFrame, annotations: pd.DataFrame) -> pd.DataFrame:
+    """Add annotation columns to a count matrix, one row per RNA"""
+    unique = annotations.drop_duplicates('full_id').set_index('full_id')
+    unique = unique.drop(columns=[c for c in unique.columns if c in count_matrix.columns])
+    annotated = count_matrix.join(unique)
+    annotated.index.name = 'full_id'
+    return annotated
+
+
+def count_with_set(bam_files: List[Path], reference_path: str) -> None:
+    """Count miRNAs, isomiRs and RNA types of samples aligned to a reference set"""
+    reference = load_reference_set(reference_path)
+    bams = {sample_name_from_bam(b): Path(b) for b in bam_files}
+    isomirs = isomir_matrix(bams, reference.hairpin, reference.mature)
+    counts = mirna_matrix(isomirs)
+    counts = counts.loc[counts.sum(axis=1).sort_values(ascending=False).index]
+    composition = rna_composition(bams, counts)
+    set_count_matrix(counts)
+    st.session_state.isomir_counts = isomirs
+    st.session_state.rna_composition = composition
+
+
+def render_set_counting(bam_files: List[Path], reference_path: str) -> None:
+    """Counting for samples aligned to a reference set"""
+    st.info("These samples were aligned to a **reference set**. Reads are counted per mature miRNA, isomiRs included. "
+            "miRNAs with identical sequences are reported together, for example `miR-1-1/miR-1-2`.")
+    if st.button("🔢 Count miRNAs", type="primary"):
+        with st.spinner("Counting..."):
+            try:
+                count_with_set(bam_files, reference_path)
+            except (ValueError, OSError) as e:
+                st.error(f"Counting failed: {e}")
+                return
+        counts = st.session_state.count_matrix
+        st.success(f"Counted {counts.shape[0]} miRNAs in {counts.shape[1]} samples. See the Count Matrix tab.")
+
+
+def render_composition() -> None:
+    """RNA types of each library"""
+    table = st.session_state.get('rna_composition')
+    if table is None:
+        return
+    import plotly.express as px
+
+    st.subheader("RNA types")
+    share = (100 * table / table.sum()).reset_index().melt('rna_type', var_name='Sample', value_name='Reads (%)')
+    st.plotly_chart(px.bar(share, x='Sample', y='Reads (%)', color='rna_type',
+                           labels={'rna_type': 'RNA type'}), width="stretch")
+    st.dataframe(table, width="stretch")
+    col1, col2 = st.columns(2)
+    col1.download_button("📥 Download RNA types", table.to_csv(), "rna_types.csv", "text/csv")
+    if st.session_state.get('isomir_counts') is not None:
+        col2.download_button("📥 Download isomiR counts", st.session_state.isomir_counts.to_csv(),
+                             "isomirs.csv", "text/csv")
 
 
 def render_counting_page():
@@ -471,6 +186,11 @@ def render_counting_input():
         if bam_files:
             st.info(f"Uploaded {len(bam_files)} BAM files")
 
+        reference_set = st.session_state.get('alignment_reference_set')
+        if use_alignment_bams and reference_set:
+            render_set_counting(alignment_bams, reference_set)
+            return
+
         has_bams = bam_files or use_alignment_bams
 
         if has_bams:
@@ -481,15 +201,15 @@ def render_counting_input():
                 "Multi-mapper Handling",
                 options=list(COUNTING_MODES.keys()),
                 format_func=lambda x: COUNTING_MODES[x],
-                index=0,
+                index=list(COUNTING_MODES).index(COUNTING_MODE_FRACTIONAL),
                 help="""
-                **All alignments**: Count every alignment (inflates counts for multi-mappers - original behavior)
+                **All alignments**: Count every alignment (counts multi-mapped reads several times)
 
-                **Unique only**: Only count uniquely mapped reads (MAPQ > threshold)
+                **Unique only**: Only count reads with a single hit (loses most miRNA families)
 
                 **Fractional**: Each read contributes 1/n to each of its n alignments (recommended for miRNA families)
 
-                **Primary only**: Only count primary alignments (uses SAM flag)
+                **Primary only**: Count one hit per read, chosen arbitrarily among equally good ones
                 """
             )
 
@@ -499,16 +219,17 @@ def render_counting_input():
             min_mapq = st.slider(
                 "Minimum Mapping Quality",
                 0, 60, config.counting.min_mapq,
-                help="0 = include all alignments, higher values filter low-confidence mappings"
+                help="Keep 0 for Bowtie 1 alignments: it gives every read the same quality (255)"
             )
+            st.caption("Only reads on the sense strand of each reference RNA are counted.")
 
             # Show mode-specific info
             if counting_mode == COUNTING_MODE_UNIQUE:
-                st.info("💡 **Unique mode**: Multi-mappers will be excluded. Consider increasing MAPQ threshold.")
+                st.info("💡 **Unique mode**: Reads that match several RNAs, such as miRNA family members, are excluded.")
             elif counting_mode == COUNTING_MODE_FRACTIONAL:
                 st.info("💡 **Fractional mode**: A read mapping to 3 locations will contribute 0.33 counts to each.")
             elif counting_mode == COUNTING_MODE_PRIMARY:
-                st.info("💡 **Primary mode**: Only the best alignment per read will be counted.")
+                st.info("💡 **Primary mode**: Each read is counted once; for identical RNAs the choice of copy is arbitrary.")
 
             if st.button("🔢 Generate Count Matrix", type="primary"):
                 # Get BAM file paths
@@ -535,23 +256,28 @@ def render_counting_input():
                     status_text.text(message)
 
                 with st.spinner("Counting reads..."):
-                    count_matrix, sample_stats = process_bam_files(
-                        bam_paths,
-                        min_mapq,
-                        counting_mode,
-                        progress_callback=update_progress
-                    )
+                    count_matrix, count_error = None, None
+                    try:
+                        count_matrix, sample_stats = process_bam_files_with_stats(
+                            bam_paths,
+                            count_mode=counting_mode,
+                            min_mapq=min_mapq,
+                            progress_callback=update_progress
+                        )
+                    except ValueError as e:
+                        count_error = str(e)
+                progress_bar.progress(1.0)
+                status_text.empty()
 
-                if count_matrix is not None and not count_matrix.empty:
-                    st.session_state.count_matrix = count_matrix
-                    st.session_state.sample_stats = sample_stats
+                if count_matrix is not None:
+                    set_count_matrix(count_matrix, sample_stats)
 
                     # Show mode-specific success message
                     mode_msg = COUNTING_MODES.get(counting_mode, counting_mode)
                     st.success(f"Generated count matrix: {count_matrix.shape[0]} RNAs × {count_matrix.shape[1]} samples")
                     st.caption(f"Counting mode: {mode_msg}")
                 else:
-                    st.error("Failed to generate count matrix.")
+                    st.error(f"No count matrix was made, because a sample could not be counted. {count_error}")
 
                     # Try to show specific errors for each BAM with actionable diagnostics
                     st.markdown("**BAM file status:**")
@@ -579,7 +305,11 @@ def render_counting_input():
             count_file.seek(0)
             try:
                 counts = pd.read_csv(count_file, sep=sep, index_col=0)
-                st.session_state.count_matrix = counts
+                # The uploader keeps its file on every rerun; load each file once
+                # so that filtering or annotating is not undone.
+                if st.session_state.get('_count_upload_id') != count_file.file_id:
+                    set_count_matrix(counts)
+                    st.session_state._count_upload_id = count_file.file_id
                 st.success(f"Loaded count matrix: {counts.shape[0]} features × {counts.shape[1]} columns")
 
                 # Show preview
@@ -600,7 +330,7 @@ def render_count_matrix():
     counts = st.session_state.count_matrix
 
     # Identify sample columns
-    sample_cols = counts.select_dtypes(include=[np.number]).columns.tolist()
+    sample_cols = sample_columns(counts)
 
     # Summary stats
     col1, col2, col3, col4 = st.columns(4)
@@ -623,6 +353,8 @@ def render_count_matrix():
     if st.session_state.get('sample_stats') is not None:
         st.subheader("Sample Statistics")
         st.dataframe(st.session_state.sample_stats, width="stretch")
+
+    render_composition()
 
     # Top features
     st.subheader("Top Abundant Features")
@@ -653,6 +385,13 @@ def render_count_matrix():
     )
 
 
+@st.cache_data(show_spinner=False, max_entries=8)
+def known_mirnas(names: tuple, reference: Optional[Path]) -> pd.DataFrame:
+    """Annotation of the miRNAs from the reference set in use, or else from miRBase"""
+    found = annotate_mirnas(names, reference)
+    return found if len(found) else annotate_mirnas(names)
+
+
 def render_annotation():
     """Render annotation section"""
     st.subheader("RNA Annotation")
@@ -662,6 +401,16 @@ def render_annotation():
         return
 
     counts = st.session_state.count_matrix
+
+    known = known_mirnas(tuple(counts.index.astype(str)), reference_directory())
+    if len(known):
+        st.success(f"{len(known):,} of {len(counts):,} rows are known miRNAs and are annotated automatically. "
+                   "There is nothing to upload.")
+        st.dataframe(known, hide_index=True, width="stretch")
+        st.download_button("📥 Download counts with annotation", annotate_count_matrix(counts, known).to_csv(),
+                           "annotated_mirna_counts.csv", "text/csv")
+        if not st.checkbox("Use my own annotation file instead"):
+            return
 
     annotation_option = st.radio(
         "Annotation Source",
@@ -683,13 +432,9 @@ def render_annotation():
             try:
                 annotations = pd.read_csv(annot_file, sep=sep)
 
-                # Check for required columns
-                required = ['full_id', 'RNA_category']
-                if not all(col in annotations.columns for col in required):
-                    # Try to set index column as full_id
-                    if annotations.index.name:
-                        annotations = annotations.reset_index()
-                        annotations.columns = ['full_id'] + list(annotations.columns[1:])
+                if 'full_id' not in annotations.columns:
+                    # Take the first column as the RNA name
+                    annotations = annotations.rename(columns={annotations.columns[0]: 'full_id'})
 
                 st.session_state.annotations = annotations
                 st.success(f"Loaded {len(annotations)} annotations")
@@ -741,7 +486,7 @@ def render_annotation():
             if 'RNA_category' in annotated.columns:
                 st.subheader("RNA Type Distribution")
 
-                sample_cols = annotated.select_dtypes(include=[np.number]).columns.tolist()
+                sample_cols = sample_columns(annotated)
                 fig = plot_rna_type_distribution(annotated, annotated[sample_cols])
                 st.plotly_chart(fig, width="stretch")
 
@@ -763,13 +508,15 @@ def render_filtering():
     """Render filtering section"""
     st.subheader("Low-Count Filtering")
 
-    counts = st.session_state.get('annotated_counts') or st.session_state.get('count_matrix')
+    counts = st.session_state.get('annotated_counts')
+    if counts is None:
+        counts = st.session_state.get('count_matrix')
 
     if counts is None:
         st.info("Please load count data first.")
         return
 
-    sample_cols = counts.select_dtypes(include=[np.number]).columns.tolist()
+    sample_cols = sample_columns(counts)
 
     st.markdown("""
     Filter out lowly-expressed features to improve statistical power in downstream analysis.
@@ -801,12 +548,7 @@ def render_filtering():
     # Preview filter effect
     st.subheader("Filter Preview")
 
-    # Calculate CPM
-    lib_sizes = counts[sample_cols].sum()
-    cpm = counts[sample_cols].div(lib_sizes) * 1e6
-
-    # Apply filter
-    keep = (cpm >= min_cpm).sum(axis=1) >= min_samples
+    keep = counts.index.isin(filter_low_counts(counts[sample_cols], min_cpm, min_samples).index)
 
     col1, col2, col3 = st.columns(3)
 

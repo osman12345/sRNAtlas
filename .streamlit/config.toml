@@ -18,4 +18,4 @@ font = "sans serif"
 
 [client]
 showErrorDetails = true
-toolbarMode = "auto"
+toolbarMode = "viewer"  # no Deploy button

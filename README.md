@@ -83,14 +83,14 @@ The platform integrates established bioinformatics tools (Bowtie, Samtools, Cuta
 | **📁 Project** | Organize your analysis | Sample management, metadata, save/load projects |
 | **📊 Quality Control** | Assess read quality | Size distribution, quality scores, contamination check |
 | **✂️ Trimming** | Remove adapters | Cutadapt integration, preset adapters, length filtering |
-| **🗄️ Databases** | Reference management | miRBase, RNAcentral, custom FASTA, index building |
+| **🗄️ Databases** | Reference sets | Human, mouse, zebrafish; other miRBase species; your own files |
 | **🔗 Alignment** | Map reads | Bowtie optimization for small RNA, multi-mapper handling |
 | **🔬 Post-Align QC** | Alignment quality | Mapping stats, strand bias, 5' nucleotide analysis |
 | **📈 Counting** | Quantification | Feature counting, count matrix generation |
 | **🧬 DE Analysis** | Differential expression | pyDESeq2, volcano plots, heatmaps, PCA |
 | **🔍 Novel miRNA** | Discovery | Identify unannotated small RNAs |
 | **🧫 isomiR** | Variant analysis | Detect isoforms, differential usage, arm switching |
-| **🎯 Targets** | Target prediction | psRNATarget (plants), miRanda (animals) |
+| **🎯 Targets** | Target prediction | TargetScan (human, mouse, zebrafish), seed sites or miRanda in your own 3' UTRs |
 | **🧬 GO/Pathway** | Enrichment | Gene Ontology, KEGG pathway analysis |
 | **⚡ Batch** | Automation | Full pipeline batch processing |
 | **📋 Reports** | Export | HTML reports, figure export |
@@ -115,7 +115,7 @@ The platform integrates established bioinformatics tools (Bowtie, Samtools, Cuta
 - **🔬 Novel miRNA Discovery**: Identify unannotated small RNAs from unaligned reads
 - **🧫 isomiR Analysis**: Detect 5'/3' variants, SNPs, and non-templated additions
 - **↔️ Arm Switching Detection**: Identify 5p/3p dominance changes between conditions
-- **🔄 Differential isomiR Usage**: Compare isomiR ratios across experimental groups
+- **🔄 Differential isomiR Usage**: Compare isomiR ratios across experimental groups (command line only)
 - **📊 Multi-group Comparison**: ANOVA for >2 conditions with pairwise comparisons
 - **🔥 Cluster Analysis**: Hierarchical clustering with interactive heatmaps
 - **📈 Interactive Plots**: Zoom, pan, and export publication-ready figures
@@ -229,7 +229,7 @@ Open your browser to `http://localhost:8501`
 |------|--------|--------|
 | 1 | **Quality Control** | Assess raw read quality |
 | 2 | **Trimming** | Remove adapters (select preset) |
-| 3 | **Databases** | Download miRBase + build index |
+| 3 | **Databases** | Add a species (miRNAs + other small RNAs) |
 | 4 | **Alignment** | Map reads to reference |
 | 5 | **Post-Align QC** | Verify alignment quality |
 | 6 | **Counting** | Generate count matrix |
@@ -245,6 +245,18 @@ Open your browser to `http://localhost:8501`
 📖 See the [Quick Start Guide](docs/QUICK_START.md) for a detailed walkthrough.
 
 ---
+
+### Command line
+
+The `srnatlas` package runs the pipeline without the web app. It needs
+`bowtie` and `samtools` on the `PATH`.
+
+```bash
+pip install -e ".[workflow]"
+srnatlas run config.yaml --cores 8
+```
+
+See [docs/COMMAND_LINE.md](docs/COMMAND_LINE.md) for the settings and output files.
 
 ## Documentation
 
@@ -425,7 +437,6 @@ sRNAtlas/
 │   ├── error_handling.py    # Error classification & diagnostics
 │   ├── qc_scorecard.py      # QC scoring with thresholds
 │   ├── provenance.py        # Reproducibility tracking
-│   ├── miranda.py           # miRanda target prediction
 │   └── ...
 ├── config/
 │   └── settings.py          # Configuration

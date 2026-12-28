@@ -1,0 +1,240 @@
+# =============================================================================
+# sRNAtlas Production Docker Compose
+# =============================================================================
+# Usage:
+#   Development:  docker-compose up -d  (or: docker compose up -d)
+#   With rebuild: docker-compose up -d --build
+#   Via script:   bash scripts/start.sh
+# =============================================================================
+
+services:
+  # --------------- Infrastructure ---------------
+
+  # PostgreSQL Database
+  postgres:
+    image: postgres:16-alpine
+    container_name: srnatlas-postgres
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-srnatlas}
+      POSTGRES_USER: ${POSTGRES_USER:-srnatlas}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-srnatlas_dev}
+      POSTGRES_INITDB_ARGS: "--encoding=UTF-8 --lc-collate=C --lc-ctype=C"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-srnatlas} -d ${POSTGRES_DB:-srnatlas}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+    networks:
+      - srnatlas-network
+
+  # Redis Cache & Message Broker
+  redis:
+    image: redis:7-alpine
+    container_name: srnatlas-redis
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    command: >
+      redis-server
+      --maxmemory 256mb
+      --maxmemory-policy allkeys-lru
+      --appendonly yes
+      --appendfsync everysec
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+    networks:
+      - srnatlas-network
+
+  # MinIO Object Storage
+  minio:
+    image: minio/minio:latest
+    container_name: srnatlas-minio
+    ports:
+      - "${MINIO_API_PORT:-9000}:9000"
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+    volumes:
+      - minio_data:/data
+    command: server /data --console-address ":9001"
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+    networks:
+      - srnatlas-network
+
+  # --------------- Application ---------------
+
+  # FastAPI Application Server
+  api:
+    build:
+      context: .
+      dockerfile: ./docker/Dockerfile.api
+    container_name: srnatlas-api
+    ports:
+      - "${API_PORT:-8000}:8000"
+    environment:
+      SRNATLAS_ENVIRONMENT: ${SRNATLAS_ENVIRONMENT:-development}
+      SRNATLAS_DEBUG: ${SRNATLAS_DEBUG:-true}
+      SRNATLAS_DATABASE_URL: postgresql://${POSTGRES_USER:-srnatlas}:${POSTGRES_PASSWORD:-srnatlas_dev}@postgres:5432/${POSTGRES_DB:-srnatlas}
+      SRNATLAS_REDIS_URL: redis://redis:6379/0
+      SRNATLAS_MINIO_ENDPOINT: minio:9000
+      SRNATLAS_MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
+      SRNATLAS_MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin}
+      SRNATLAS_MINIO_BUCKET_NAME: srnatlas
+      GUNICORN_WORKERS: ${API_WORKERS:-2}
+    volumes:
+      - job_data:/app/data/jobs
+      - ${DATA_DIR:-./data/user}:/app/data/user:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - srnatlas-network
+
+  # Celery Worker (pipeline executor)
+  worker:
+    build:
+      context: .
+      dockerfile: ./docker/Dockerfile.worker
+    container_name: srnatlas-worker
+    environment:
+      SRNATLAS_ENVIRONMENT: ${SRNATLAS_ENVIRONMENT:-development}
+      SRNATLAS_DATABASE_URL: postgresql://${POSTGRES_USER:-srnatlas}:${POSTGRES_PASSWORD:-srnatlas_dev}@postgres:5432/${POSTGRES_DB:-srnatlas}
+      SRNATLAS_REDIS_URL: redis://redis:6379/0
+      SRNATLAS_MINIO_ENDPOINT: minio:9000
+      SRNATLAS_MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
+      SRNATLAS_MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin}
+      SRNATLAS_MINIO_BUCKET_NAME: srnatlas
+      CELERY_CONCURRENCY: ${CELERY_CONCURRENCY:-2}
+    volumes:
+      - job_data:/app/data/jobs
+      - ${DATA_DIR:-./data/user}:/app/data/user:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - srnatlas-network
+
+  # Celery Beat (periodic task scheduler)
+  beat:
+    build:
+      context: .
+      dockerfile: ./docker/Dockerfile.worker
+    container_name: srnatlas-beat
+    environment:
+      SRNATLAS_ENVIRONMENT: ${SRNATLAS_ENVIRONMENT:-development}
+      SRNATLAS_DATABASE_URL: postgresql://${POSTGRES_USER:-srnatlas}:${POSTGRES_PASSWORD:-srnatlas_dev}@postgres:5432/${POSTGRES_DB:-srnatlas}
+      SRNATLAS_REDIS_URL: redis://redis:6379/0
+    command: >
+      celery -A workers.celery_app beat
+      --loglevel=info
+      --pidfile=/tmp/celerybeat.pid
+      --schedule=/tmp/celerybeat-schedule
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - srnatlas-network
+
+  # Celery Flower (monitoring UI)
+  flower:
+    build:
+      context: .
+      dockerfile: ./docker/Dockerfile.worker
+    container_name: srnatlas-flower
+    ports:
+      - "${FLOWER_PORT:-5555}:5555"
+    environment:
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/0
+      FLOWER_BASIC_AUTH: ${FLOWER_USER:-admin}:${FLOWER_PASSWORD:-admin}
+    command: >
+      celery -A workers.celery_app flower
+      --port=5555
+      --persistent=True
+      --db=/tmp/flower.db
+      --max_tasks=10000
+    depends_on:
+      - redis
+      - worker
+    restart: unless-stopped
+    networks:
+      - srnatlas-network
+
+  # Dash Dashboard
+  dashboard:
+    build:
+      context: .
+      dockerfile: ./docker/Dockerfile.dashboard
+    container_name: srnatlas-dashboard
+    ports:
+      - "${DASHBOARD_PORT:-8050}:8050"
+    environment:
+      SRNATLAS_API_URL: http://api:8000
+      SRNATLAS_ENVIRONMENT: ${SRNATLAS_ENVIRONMENT:-development}
+    depends_on:
+      - api
+    restart: unless-stopped
+    networks:
+      - srnatlas-network
+
+  # --------------- Database Migrations ---------------
+
+  # Run Alembic migrations on startup (one-shot container)
+  migrate:
+    build:
+      context: .
+      dockerfile: ./docker/Dockerfile.api
+    container_name: srnatlas-migrate
+    environment:
+      SRNATLAS_DATABASE_URL: postgresql://${POSTGRES_USER:-srnatlas}:${POSTGRES_PASSWORD:-srnatlas_dev}@postgres:5432/${POSTGRES_DB:-srnatlas}
+    command: ["python", "-c", "from api.models.database import init_db; init_db('postgresql://${POSTGRES_USER:-srnatlas}:${POSTGRES_PASSWORD:-srnatlas_dev}@postgres:5432/${POSTGRES_DB:-srnatlas}')"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+    networks:
+      - srnatlas-network
+
+# --------------- Volumes ---------------
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+  minio_data:
+    driver: local
+  job_data:
+    driver: local
+
+# --------------- Networks ---------------
+networks:
+  srnatlas-network:
+    driver: bridge

@@ -317,7 +317,8 @@ def reset_to_defaults():
     """Reset all settings to their default values"""
     # Reset alignment
     config.alignment.mismatches = 1
-    config.alignment.max_alignments = 10
+    config.alignment.max_alignments = 50
+    config.alignment.forward_only = True
     config.alignment.suppress_multi = 0
     config.alignment.best_mode = True
     config.alignment.strata = True

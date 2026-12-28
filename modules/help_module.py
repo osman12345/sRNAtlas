@@ -77,9 +77,8 @@ def render_quick_start():
 
     ### Step 5: Set Up Reference
     1. Click **Databases** in sidebar
-    2. In **miRBase** tab, select your organism
-    3. Click **Download from miRBase**
-    4. Click **Build Bowtie Index**
+    2. In the **Reference sets** tab, add human, mouse or zebrafish
+    3. For another species, enter its miRBase code, or use your own miRNA files
 
     ### Step 6: Align Reads
     1. Click **Alignment** in sidebar
@@ -146,8 +145,8 @@ def render_pipeline_guide():
              │
              ▼
     ┌─────────────────┐
-    │  Reference      │ ← miRBase, RNAcentral, or custom
-    │  Database       │   (Build Bowtie index)
+    │  Reference      │ ← Reference set (miRNAs and
+    │  Database       │   other RNAs) or your own files
     └────────┬────────┘
              │
              ▼
@@ -358,20 +357,17 @@ def render_module_reference():
         **Purpose:** Set up reference sequences for alignment.
 
         **Sources:**
-        - **miRBase**: Mature miRNA sequences
-        - **RNAcentral**: Comprehensive ncRNA database
-        - **Custom**: Your own FASTA files
+        - **Reference sets** (recommended): human, mouse and zebrafish, with
+          miRBase miRNAs and other small RNAs (rRNA, tRNA, snoRNA and more)
+        - **Other species**: miRNAs only, from the current miRBase release
+        - **Your own miRNA files**: hairpins, mature sequences and optional other RNAs
+        - **Single FASTA**: any sequences, counted one by one
 
-        **Index Building:**
-        1. Download/upload reference FASTA
-        2. Click "Build Bowtie Index"
-        3. Wait for completion (1-5 minutes)
+        Bowtie indexes are built with the set. Each set records its sources,
+        release numbers and dates in `reference.json`.
 
-        **Organism Codes (miRBase):**
-        - hsa = Human
-        - mmu = Mouse
+        **Examples of miRBase codes:**
         - rno = Rat
-        - dre = Zebrafish
         - dme = Drosophila
         - cel = C. elegans
         - ath = Arabidopsis
@@ -417,8 +413,8 @@ def render_module_reference():
         | Mapping Rate | % reads aligned to reference | >70% good |
         | Unique Rate | % uniquely mapped (NH:i:1) | >60% good |
         | Multi-Mapped | Reads with multiple alignments | Monitor |
-        | Mean MAPQ | Average mapping quality | >30 good |
-        | Strand Bias | Balance of +/- strand | <0.1 good |
+        | Mean MAPQ | Average mapping quality | Always 255 with Bowtie 1 |
+        | Strand Check | Share of reads on the sense strand (RNA references) | >90% good |
 
         ---
 
@@ -501,16 +497,13 @@ def render_module_reference():
         **Purpose:** Identify potential target genes for miRNAs.
 
         **Methods:**
-        - **psRNATarget**: Plant-specific target prediction
-        - **Local seed matching**: Sequence complementarity analysis
-        - **TargetScan**: Animal miRNA targets (external)
+        - **TargetScan**: published predictions for human, mouse and zebrafish. Nothing to upload.
+          miRNAs are matched by their seed (positions 2-8).
+        - **Seed sites** or **miRanda**: search in 3' UTR sequences you upload
+        - **Plants**: sequences are prepared for the psRNATarget website
 
-        **Parameters:**
-        | Parameter | Default | Description |
-        |-----------|---------|-------------|
-        | Seed region | 2-8 nt | Core binding region |
-        | Max mismatches | 3 | Allowed in seed region |
-        | Min score | 3.0 | Prediction confidence |
+        The default TargetScan score of -0.2 is a starting point. A more negative
+        score gives fewer, stronger targets.
 
         **Output:**
         - Target gene list per miRNA
@@ -832,7 +825,10 @@ def render_faq():
         3. **Limit reporting** (-k 10): Up to k alignments
         4. **Suppress** (-m 10): Discard if >m alignments
 
-        Default: `-k 10 --best --strata`
+        Default: `-k 50 --best --strata`
+
+        **Counting:** by default each read is shared equally between the RNAs it
+        matches (fractional counting), so no read is counted more than once.
         """)
 
     with st.expander("What does 5' U bias mean?"):
@@ -864,19 +860,14 @@ def render_faq():
         - Novel/unannotated small RNAs
         """)
 
-    with st.expander("What is the difference between miRBase and RNAcentral?"):
+    with st.expander("Which sequences are in a reference set?"):
         st.markdown("""
-        **miRBase:**
-        - Specialized miRNA database
-        - Curated mature and precursor miRNAs
-        - ~2,600 human miRNAs
-        - Best for miRNA-specific studies
+        - **miRNAs**: hairpins and mature sequences from miRBase
+        - **Other small RNAs** (human, mouse, zebrafish): from Ensembl, NCBI and
+          GtRNAdb (through RNAcentral)
 
-        **RNAcentral:**
-        - Comprehensive ncRNA database
-        - Includes miRNA, tRNA, rRNA, snoRNA, etc.
-        - Aggregates from multiple databases
-        - Best for broad small RNA studies
+        Each read goes to its best match: exact matches first, then one mismatch.
+        This keeps tRNA and rRNA fragments from being reported as miRNAs.
         """)
 
     with st.expander("What are isomiRs and why do they matter?"):
@@ -1052,7 +1043,7 @@ def render_faq():
         - Combine with miRBase for related species
 
         **Option 3: Discovery mode**
-        - Use broader reference (RNAcentral)
+        - Align to the genome of your species
         - Enable novel miRNA discovery
         - Identify unannotated small RNAs
 

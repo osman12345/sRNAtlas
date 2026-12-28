@@ -1,0 +1,220 @@
+$schema: "http://json-schema.org/draft-07/schema#"
+title: sRNAtlas Pipeline Configuration Schema
+description: Configuration validation schema for sRNAtlas Snakemake pipeline
+type: object
+required:
+  - job_id
+  - samples
+  - reference
+  - output_dir
+properties:
+  job_id:
+    type: string
+    description: "Unique identifier for the pipeline job"
+    minLength: 1
+
+  samples:
+    type: object
+    description: "Mapping of sample names to FASTQ file paths"
+    additionalProperties:
+      type: string
+    minProperties: 1
+
+  reference:
+    type: object
+    description: "Reference genome and annotation settings"
+    required:
+      - genome_path
+      - index_prefix
+    properties:
+      genome_path:
+        type: string
+        description: "Path to the reference genome FASTA file"
+      index_prefix:
+        type: string
+        description: "Prefix for alignment index files (e.g., /path/to/bowtie2_index/genome)"
+      annotation_path:
+        type: string
+        description: "Optional path to miRNA annotation file (GFF/GTF format)"
+
+  output_dir:
+    type: string
+    description: "Root output directory for pipeline results"
+    minLength: 1
+
+  steps:
+    type: array
+    description: "List of pipeline steps to execute"
+    items:
+      type: string
+      enum:
+        - qc
+        - trimming
+        - alignment
+        - post_align_qc
+        - counting
+        - de
+        - enrichment
+        - targets
+        - isomirs
+        - novel_mirna
+        - report
+    default:
+      - qc
+      - trimming
+      - alignment
+      - post_align_qc
+      - counting
+      - de
+      - enrichment
+      - targets
+      - isomirs
+      - novel_mirna
+      - report
+
+  metadata_file:
+    type: string
+    description: "Optional path to sample metadata CSV file with condition/group information"
+
+  organism:
+    type: string
+    description: "Organism identifier for enrichment analysis (e.g., hsapiens, mmusculatus)"
+    default: "hsapiens"
+
+  stop_on_error:
+    type: boolean
+    description: "Stop pipeline execution on first error"
+    default: true
+
+  settings:
+    type: object
+    description: "Pipeline step-specific settings"
+    properties:
+      qc:
+        type: object
+        description: "Quality control settings"
+        properties:
+          max_reads:
+            type: integer
+            description: "Maximum number of reads to process for QC"
+            default: 100000
+
+      trimming:
+        type: object
+        description: "Adapter trimming settings"
+        properties:
+          adapter_3:
+            type: string
+            description: "3' adapter sequence to trim"
+            default: "TGGAATTCTCGGGTGCCAAGG"
+          min_length:
+            type: integer
+            description: "Minimum read length after trimming"
+            default: 18
+          max_length:
+            type: integer
+            description: "Maximum read length after trimming"
+            default: 35
+          quality_cutoff:
+            type: integer
+            description: "Quality cutoff threshold for trimming"
+            default: 20
+          error_rate:
+            type: number
+            description: "Maximum error rate for adapter matching"
+            default: 0.1
+
+      alignment:
+        type: object
+        description: "Alignment settings (Bowtie2)"
+        properties:
+          mismatches:
+            type: integer
+            description: "Number of mismatches allowed in alignment"
+            default: 1
+          max_alignments:
+            type: integer
+            description: "Maximum number of alignments per read"
+            default: 10
+          best_mode:
+            type: boolean
+            description: "Report best alignments only"
+            default: true
+          strata:
+            type: boolean
+            description: "Use strata mode for alignment reporting"
+            default: true
+
+      counting:
+        type: object
+        description: "Counting and filtering settings"
+        properties:
+          min_cpm:
+            type: number
+            description: "Minimum CPM (counts per million) for filtering"
+            default: 0.5
+          min_samples_detected:
+            type: integer
+            description: "Minimum number of samples a feature must be detected in"
+            default: 2
+
+      deseq:
+        type: object
+        description: "DESeq2 differential expression settings"
+        properties:
+          design_formula:
+            type: string
+            description: "Design formula for DESeq2 model"
+            default: "~condition"
+          padj_threshold:
+            type: number
+            description: "Adjusted p-value threshold for significance"
+            default: 0.05
+          lfc_threshold:
+            type: number
+            description: "Log fold change threshold for significance"
+            default: 0.585
+
+      enrichment:
+        type: object
+        description: "Functional enrichment analysis settings"
+        properties:
+          enrichment_padj:
+            type: number
+            description: "Adjusted p-value threshold for enrichment significance"
+            default: 0.05
+          go_ontologies:
+            type: array
+            description: "Gene ontology categories to analyze"
+            items:
+              type: string
+            default:
+              - "GO:BP"
+              - "GO:MF"
+              - "GO:CC"
+              - "KEGG"
+
+      targets:
+        type: object
+        description: "miRNA target prediction settings"
+        properties:
+          methods:
+            type: array
+            description: "Target prediction methods to use"
+            items:
+              type: string
+            default:
+              - "psrnatarget"
+
+      novel_mirna:
+        type: object
+        description: "Novel miRNA discovery settings"
+        properties:
+          min_length:
+            type: integer
+            description: "Minimum length for novel miRNA candidates"
+            default: 18
+          max_length:
+            type: integer
+            description: "Maximum length for novel miRNA candidates"
+            default: 25

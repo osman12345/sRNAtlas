@@ -1,0 +1,64 @@
+# =============================================================================
+# sRNAtlas Production Dependencies
+# =============================================================================
+# Using compatible-release pins (~=) where possible to allow patch updates
+# while avoiding breaking changes. Transitive deps (starlette, pydantic-core)
+# are intentionally NOT pinned — let pip resolve them from direct deps.
+# =============================================================================
+
+# Core Framework
+fastapi>=0.109.0,<1.0
+uvicorn[standard]>=0.27.0,<1.0
+gunicorn>=21.2.0,<23.0
+
+# Database
+sqlalchemy>=2.0.23,<3.0
+alembic>=1.13.0,<2.0
+psycopg2-binary>=2.9.9,<3.0
+redis>=5.0.1,<6.0
+
+# Task Queue
+celery[redis]>=5.3.4,<6.0
+flower>=2.0.1,<3.0
+
+# API & Data Validation
+pydantic>=2.5.0,<3.0
+pydantic-settings>=2.1.0,<3.0
+
+# Dashboard
+dash>=2.14.1,<3.0
+dash-bootstrap-components>=1.5.0,<2.0
+plotly>=5.18.0,<6.0
+
+# Storage
+minio>=7.2.0,<8.0
+
+# Data Processing
+pandas>=2.1.3,<3.0
+numpy>=1.26.2,<2.0
+scipy>=1.11.4,<2.0
+scikit-learn>=1.3.2,<2.0
+
+# Bioinformatics
+biopython>=1.81,<2.0
+pysam>=0.22.0,<1.0
+pydeseq2>=0.4.12,<1.0
+gprofiler-official>=1.0.0,<2.0
+
+# Pipeline
+snakemake>=8.4.1,<9.0
+pyyaml>=6.0.1,<7.0
+
+# HTTP & Web
+requests>=2.31.0,<3.0
+websockets>=12.0,<14.0
+httpx>=0.25.2,<1.0
+
+# Security
+python-jose[cryptography]>=3.3.0,<4.0
+cryptography>=41.0.7,<44.0
+
+# Utilities
+python-multipart>=0.0.6,<1.0
+loguru>=0.7.2,<1.0
+python-dotenv>=1.0.0,<2.0

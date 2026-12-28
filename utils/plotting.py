@@ -753,8 +753,7 @@ def plot_heatmap(
         zmax=z_max,
         hovertemplate='<b>%{y}</b><br>Sample: %{x}<br>Value: %{z:.3f}<extra></extra>',
         colorbar=dict(
-            title='Z-score' if center_zero else 'Value',
-            titleside='right'
+            title=dict(text='Z-score' if center_zero else 'Value', side='right')
         )
     ))
 
@@ -935,8 +934,7 @@ def plot_sample_correlation(
         zmax=1,
         hovertemplate='<b>%{y}</b> vs <b>%{x}</b><br>Correlation: %{z:.3f}<extra></extra>',
         colorbar=dict(
-            title=f'{method.capitalize()}<br>Correlation',
-            titleside='right'
+            title=dict(text=f'{method.capitalize()}<br>Correlation', side='right')
         )
     ))
 

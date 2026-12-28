@@ -1,6 +1,13 @@
 """
 Modules package for sRNAtlas
 """
+import sys
+from pathlib import Path
+
+# The analysis code lives in the srnatlas package; use this checkout's copy
+# so that the app also works without `pip install`.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
 from .qc_module import render_qc_page
 from .alignment_module import render_alignment_page
 from .counting_module import render_counting_page

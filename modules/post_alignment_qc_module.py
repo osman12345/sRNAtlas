@@ -8,306 +8,16 @@ import numpy as np
 from pathlib import Path
 import subprocess
 import tempfile
-from typing import List, Dict, Optional, Tuple
-from collections import Counter, defaultdict
-try:
-    import pysam
-    PYSAM_AVAILABLE = True
-except ImportError:
-    PYSAM_AVAILABLE = False
+from collections import Counter
+from typing import List
 
 import sys
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-
-def check_pysam_installed() -> bool:
-    """Check if pysam is available"""
-    try:
-        import pysam
-        return True
-    except ImportError:
-        return False
-
-
-def analyze_bam_basic(bam_file: Path, max_reads: int = 100000) -> Dict:
-    """
-    Perform basic QC analysis on a BAM file
-
-    Args:
-        bam_file: Path to sorted, indexed BAM file
-        max_reads: Maximum reads to sample for analysis
-
-    Returns:
-        Dictionary with QC metrics
-    """
-    if not PYSAM_AVAILABLE:
-        return {
-            'status': 'error',
-            'error': 'pysam is not installed. Install with: pip install pysam'
-        }
-
-    bam_file = Path(bam_file)
-
-    # Validate BAM file exists
-    if not bam_file.exists():
-        return {
-            'status': 'error',
-            'error': f'BAM file not found: {bam_file}'
-        }
-
-    if bam_file.stat().st_size == 0:
-        return {
-            'status': 'error',
-            'error': f'BAM file is empty: {bam_file}'
-        }
-
-    # Check for BAM index
-    bai_file = Path(f"{bam_file}.bai")
-    csi_file = bam_file.with_suffix('.bam.csi')
-    if not bai_file.exists() and not csi_file.exists():
-        return {
-            'status': 'error',
-            'error': f'BAM index not found. Run: samtools index {bam_file}',
-            'fix': f'samtools index {bam_file}'
-        }
-
-    try:
-        import pysam
-
-        stats = {
-            'total_reads': 0,
-            'mapped_reads': 0,
-            'unmapped_reads': 0,
-            'unique_reads': 0,
-            'multi_mapped': 0,
-            'forward_strand': 0,
-            'reverse_strand': 0,
-            'lengths': [],
-            'mapq_scores': [],
-            'five_prime_nt': Counter(),
-            'three_prime_nt': Counter(),
-            'references': Counter(),
-        }
-
-        samfile = pysam.AlignmentFile(str(bam_file), "rb")
-
-        read_count = 0
-        for read in samfile.fetch(until_eof=True):
-            if read_count >= max_reads:
-                break
-
-            read_count += 1
-            stats['total_reads'] += 1
-
-            if read.is_unmapped:
-                stats['unmapped_reads'] += 1
-                continue
-
-            stats['mapped_reads'] += 1
-
-            # Strand
-            if read.is_reverse:
-                stats['reverse_strand'] += 1
-            else:
-                stats['forward_strand'] += 1
-
-            # Length
-            stats['lengths'].append(read.query_length)
-
-            # Mapping quality
-            stats['mapq_scores'].append(read.mapping_quality)
-
-            # Multi-mapping (NH tag or MAPQ=0)
-            try:
-                nh = read.get_tag('NH')
-                if nh > 1:
-                    stats['multi_mapped'] += 1
-                else:
-                    stats['unique_reads'] += 1
-            except KeyError:
-                # No NH tag, use MAPQ as proxy
-                if read.mapping_quality == 0:
-                    stats['multi_mapped'] += 1
-                else:
-                    stats['unique_reads'] += 1
-
-            # 5' and 3' nucleotide (important for miRNA - expect U/T enrichment at 5')
-            # pysam query_sequence returns the sequence as stored in BAM (already on + strand)
-            # For reverse strand reads, BAM stores the reverse complement
-            # So the 5' end of the ORIGINAL read is always seq[0] after pysam handles it
-            seq = read.query_sequence
-            if seq and len(seq) > 0:
-                # pysam already handles reverse-complementing for display
-                # The first base in query_sequence corresponds to the 5' end of the read
-                stats['five_prime_nt'][seq[0]] += 1
-                stats['three_prime_nt'][seq[-1]] += 1
-
-            # Reference/chromosome distribution
-            if read.reference_name:
-                stats['references'][read.reference_name] += 1
-
-        samfile.close()
-
-        # Warn if analysis was truncated
-        stats['_truncated'] = read_count >= max_reads
-        if stats['_truncated']:
-            stats['_truncation_warning'] = (
-                f'Analysis based on first {max_reads:,} reads only. '
-                f'Increase max_reads for full analysis.'
-            )
-
-        # Calculate rates with safe division
-        if stats['total_reads'] > 0:
-            stats['mapping_rate'] = 100 * stats['mapped_reads'] / stats['total_reads']
-        else:
-            stats['mapping_rate'] = 0.0
-
-        if stats['mapped_reads'] > 0:
-            stats['unique_rate'] = 100 * stats['unique_reads'] / stats['mapped_reads']
-            stats['strand_bias'] = abs(stats['forward_strand'] - stats['reverse_strand']) / stats['mapped_reads']
-            # Add strand bias QC assessment
-            if stats['strand_bias'] < 0.05:
-                stats['strand_bias_qc'] = 'PASS'
-            elif stats['strand_bias'] < 0.15:
-                stats['strand_bias_qc'] = 'WARNING - Moderate strand bias'
-            else:
-                stats['strand_bias_qc'] = 'FAIL - High strand bias, possible library prep issue'
-        else:
-            stats['unique_rate'] = 0.0
-            stats['strand_bias'] = 0.0
-            stats['strand_bias_qc'] = 'N/A - No mapped reads'
-
-        # Length statistics
-        if stats['lengths']:
-            lengths = np.array(stats['lengths'])
-            stats['mean_length'] = float(np.mean(lengths))
-            stats['median_length'] = float(np.median(lengths))
-            stats['min_length'] = int(np.min(lengths))
-            stats['max_length'] = int(np.max(lengths))
-            stats['length_distribution'] = dict(Counter(lengths))
-
-        # MAPQ statistics
-        if stats['mapq_scores']:
-            mapq = np.array(stats['mapq_scores'])
-            stats['mean_mapq'] = float(np.mean(mapq))
-            stats['mapq_distribution'] = dict(Counter(mapq))
-
-        stats['status'] = 'success'
-        return stats
-
-    except Exception as e:
-        return {
-            'status': 'error',
-            'error': str(e)
-        }
-
-
-def get_flagstat(bam_file: Path) -> Dict:
-    """
-    Get samtools flagstat output for a BAM file
-
-    Args:
-        bam_file: Path to BAM file
-
-    Returns:
-        Dictionary with flagstat metrics
-    """
-    try:
-        result = subprocess.run(
-            ['samtools', 'flagstat', str(bam_file)],
-            capture_output=True,
-            text=True,
-            timeout=300
-        )
-
-        if result.returncode != 0:
-            return {'status': 'error', 'error': result.stderr}
-
-        stats = {'raw_output': result.stdout}
-
-        # Parse flagstat output
-        for line in result.stdout.split('\n'):
-            if 'in total' in line:
-                stats['total'] = int(line.split()[0])
-            elif 'mapped (' in line:
-                stats['mapped'] = int(line.split()[0])
-                # Extract percentage
-                if '(' in line and '%' in line:
-                    pct = line.split('(')[1].split('%')[0]
-                    stats['mapped_pct'] = float(pct)
-            elif 'duplicates' in line:
-                stats['duplicates'] = int(line.split()[0])
-            elif 'properly paired' in line:
-                stats['properly_paired'] = int(line.split()[0])
-
-        stats['status'] = 'success'
-        return stats
-
-    except FileNotFoundError:
-        return {'status': 'error', 'error': 'samtools not found. Install with: conda install -c bioconda samtools'}
-    except subprocess.TimeoutExpired:
-        return {'status': 'error', 'error': 'samtools flagstat timed out (>5 minutes)'}
-    except Exception as e:
-        return {'status': 'error', 'error': str(e)}
-
-
-def analyze_rna_type_distribution(bam_file: Path, annotation_file: Optional[Path] = None) -> Dict:
-    """
-    Analyze distribution of reads across RNA types
-
-    Args:
-        bam_file: Path to BAM file
-        annotation_file: Optional GFF/GTF annotation file
-
-    Returns:
-        Dictionary with RNA type distribution
-    """
-    if not PYSAM_AVAILABLE:
-        return {'status': 'error', 'error': 'pysam not installed'}
-
-    # This is a placeholder - full implementation would use annotation file
-    # For now, we'll categorize by read length as a proxy for RNA type
-
-    length_categories = {
-        'miRNA-like (18-23nt)': 0,
-        'piRNA-like (24-32nt)': 0,
-        'tRNA-fragment-like (33-40nt)': 0,
-        'Other': 0
-    }
-
-    try:
-        import pysam
-        samfile = pysam.AlignmentFile(str(bam_file), "rb")
-
-        for read in samfile.fetch(until_eof=True):
-            if read.is_unmapped:
-                continue
-
-            length = read.query_length
-
-            # Exclusive categorization (priority-based, no double-counting)
-            if 18 <= length <= 23:
-                length_categories['miRNA-like (18-23nt)'] += 1
-            elif 24 <= length <= 32:
-                length_categories['piRNA-like (24-32nt)'] += 1
-            elif 33 <= length <= 40:
-                length_categories['tRNA-fragment-like (33-40nt)'] += 1
-            else:
-                length_categories['Other'] += 1
-
-        samfile.close()
-
-        return {
-            'status': 'success',
-            'categories': length_categories
-        }
-
-    except FileNotFoundError:
-        return {'status': 'error', 'error': f'BAM file not found: {bam_file}'}
-    except ValueError as e:
-        return {'status': 'error', 'error': f'Invalid BAM file: {e}'}
-    except Exception as e:
-        return {'status': 'error', 'error': f'Unexpected error analyzing {bam_file}: {e}'}
+from config import config
+from srnatlas.core.post_align_qc import (
+    analyze_bam_basic, analyze_rna_type_distribution, check_pysam_installed, get_flagstat,
+)
 
 
 def render_post_alignment_qc_page():
@@ -360,6 +70,13 @@ def render_post_alignment_qc_page():
 def render_post_qc_input(alignment_bam_files: List):
     """Render input section for post-alignment QC"""
     st.subheader("Select BAM Files")
+
+    st.checkbox(
+        "Reference is a genome",
+        value=not config.alignment.forward_only,
+        key="post_qc_genome_reference",
+        help="For RNA references nearly all reads should be on the sense strand. For a genome this check is skipped."
+    )
 
     # Check for files from alignment step
     if alignment_bam_files:
@@ -448,7 +165,13 @@ def run_post_alignment_qc():
         progress.progress((i + 1) / len(bam_files))
 
         # Basic BAM analysis
-        result = analyze_bam_basic(bam_file)
+        result = analyze_bam_basic(
+            bam_file, stranded_reference=not st.session_state.get('post_qc_genome_reference', False)
+        )
+        # One entry per read is too much to keep for a whole library; the
+        # distributions hold the same information.
+        result.pop('lengths', None)
+        result.pop('mapq_scores', None)
         result['filename'] = bam_file.name
 
         # Flagstat
@@ -531,10 +254,20 @@ def render_summary_stats():
                     'Reverse': result.get('reverse_strand', 0),
                     'Forward %': f"{100 * result.get('forward_strand', 0) / total:.1f}%",
                     'Reverse %': f"{100 * result.get('reverse_strand', 0) / total:.1f}%",
+                    'Strand check': result.get('strand_qc', 'N/A'),
                 })
 
     if strand_data:
         st.dataframe(pd.DataFrame(strand_data), width="stretch", hide_index=True)
+
+
+def sum_distributions(results: dict, key: str) -> dict:
+    """Add up a value -> read count distribution over all samples"""
+    total = Counter()
+    for result in results.values():
+        if result.get('status') == 'success':
+            total.update(result.get(key, {}))
+    return dict(sorted(total.items()))
 
 
 def render_distributions():
@@ -551,19 +284,16 @@ def render_distributions():
     import plotly.graph_objects as go
 
     # Collect all lengths for histogram
-    all_lengths = []
-    for name, result in results.items():
-        if result.get('status') == 'success' and result.get('lengths'):
-            all_lengths.extend(result['lengths'])
+    all_lengths = sum_distributions(results, 'length_distribution')
 
     if all_lengths:
         # Length distribution
         st.markdown("### Read Length Distribution (Aligned Reads)")
 
         fig = go.Figure()
-        fig.add_trace(go.Histogram(
-            x=all_lengths,
-            nbinsx=40,
+        fig.add_trace(go.Bar(
+            x=list(all_lengths),
+            y=list(all_lengths.values()),
             name="All Samples",
             marker_color='#3498db'
         ))
@@ -609,15 +339,13 @@ def render_distributions():
     # MAPQ distribution
     st.markdown("### Mapping Quality Distribution")
 
-    all_mapq = []
-    for name, result in results.items():
-        if result.get('status') == 'success' and result.get('mapq_scores'):
-            all_mapq.extend(result['mapq_scores'])
+    st.caption("Bowtie 1 gives every aligned read the quality 255, so this is only informative for other aligners.")
+    all_mapq = sum_distributions(results, 'mapq_distribution')
 
     if all_mapq:
-        fig = px.histogram(x=all_mapq, nbins=50,
-                          title="Mapping Quality Score Distribution",
-                          labels={'x': 'MAPQ Score', 'y': 'Count'})
+        fig = px.bar(x=list(all_mapq), y=list(all_mapq.values()),
+                     title="Mapping Quality Score Distribution",
+                     labels={'x': 'MAPQ Score', 'y': 'Count'})
         st.plotly_chart(fig, width="stretch")
 
 

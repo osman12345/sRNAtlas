@@ -227,7 +227,7 @@ def get_tool_versions() -> Dict[str, str]:
 
     for tool, cmd in tool_commands.items():
         try:
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+            result = subprocess.run(cmd, capture_output=True, text=True, errors='replace', timeout=10)
             if result.returncode == 0:
                 # Extract first line which usually contains version
                 output = result.stdout.strip() or result.stderr.strip()

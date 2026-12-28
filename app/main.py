@@ -239,6 +239,10 @@ def render_home():
         st.markdown('<p class="main-header">🧬 sRNAtlas</p>', unsafe_allow_html=True)
     st.markdown('<p class="sub-header">Comprehensive Small RNA-seq Analysis Platform</p>', unsafe_allow_html=True)
 
+    from modules.demo_module import render_demo_loader
+    render_demo_loader()
+    st.divider()
+
     # Pipeline overview
     st.subheader("📋 Analysis Pipeline")
 
@@ -264,9 +268,9 @@ def render_home():
     with col2:
         st.markdown("""
         ### 🗄️ Reference Databases
-        - miRBase download
-        - RNAcentral support
-        - Custom database builder
+        - Human, mouse and zebrafish sets
+        - Other miRBase species
+        - Your own FASTA files
         - Automatic indexing
         """)
 
@@ -283,7 +287,7 @@ def render_home():
         ### 🔬 DE & Target Analysis
         - pyDESeq2 analysis
         - miRNA target prediction
-        - psRNATarget integration
+        - TargetScan predictions
         - GO/KEGG enrichment
         """)
 
@@ -334,9 +338,9 @@ def render_home():
     st.subheader("✨ Key Features")
 
     features = [
-        ("🧬 Multi-organism", "Plants & animals with miRBase/RNAcentral"),
+        ("🧬 Multi-organism", "Human, mouse, zebrafish and other miRBase species"),
         ("✂️ Adapter Trimming", "Cutadapt with common presets"),
-        ("🎯 Target Prediction", "psRNATarget & local seed matching"),
+        ("🎯 Target Prediction", "TargetScan, seed sites and miRanda"),
         ("📊 Interactive Plots", "Plotly-powered visualizations"),
         ("⚡ Batch Processing", "Automate full pipeline"),
         ("💾 Project Management", "Save/load analysis sessions"),

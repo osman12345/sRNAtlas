@@ -5,6 +5,49 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- `srnatlas` package with a command line and Snakemake workflow (`docs/COMMAND_LINE.md`)
+- DE page: optional adjustment for a second factor such as batch
+- Alignment page: option for genome references (both strands)
+- Versioned reference sets for human, mouse and zebrafish (miRBase 23.1), `srnatlas reference`
+- Reads are assigned to miRNA or another RNA type, with a table of RNA types per sample
+- Demo: human MCF-7 cells in hypoxia (GSE47602), with a comparison against Camps et al. 2014. *Load demo* in the app, `srnatlas demo` on the command line
+- Counting page: miRNAs are counted from hairpin alignments, isomiRs included
+
+### Changed
+- The alignment, post-alignment QC, counting and DE pages use the `srnatlas` package
+- Counts differ from 1.4.0: fractional counting is the default and only sense-strand reads are counted
+- Up to 50 alignments per read are reported (was 10)
+- `_trimmed` is removed from sample names in the count matrix
+- With several comparisons and global FDR selected, significance uses `global_padj`
+- Requires pyDESeq2 0.5
+
+- Targets page: TargetScan predictions for human, mouse and zebrafish; miRNA sequences are found automatically
+- GO/Pathway page: tests the target genes of the miRNAs against all genes with a TargetScan prediction; zebrafish added
+- Annotation tab: known miRNAs are annotated automatically
+
+### Removed
+- psRNATarget submission: its address no longer exists. The Targets page prepares the sequences for the website
+- RNAcentral download: its species and RNA type filters had no effect, so it returned unrelated sequences
+
+### Fixed
+- Quality trimming ran before adapter removal and could leave one or two adapter bases on a read
+- Trimming page: adapter error rate, *Trim N bases* and *Discard reads without adapter* had no effect
+- GO/Pathway page: miRNA names were sent as genes, which always gave "No significant enrichment"; the P-value cutoff had no effect
+- miRanda results were never read, so no target was ever found
+- Local seed matching searched with the wrong end of the miRNA
+- let-7 was not recognised as a miRNA
+- All multi-mapper modes gave the same counts
+- Strand check failed correctly stranded libraries
+- Alignment resumed old results after the reference or settings changed
+- New counts did not replace older annotated counts in the DE analysis
+- Samples that could not be counted were dropped without a message
+- Numeric annotation columns were treated as samples when filtering
+- QC results were not refreshed when a file changed
+- Sample correlation plot and heatmap failed with Plotly 6
+
 ## [1.4.0] - 2026-02-13
 
 ### Added

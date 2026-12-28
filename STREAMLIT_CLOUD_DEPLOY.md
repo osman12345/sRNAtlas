@@ -156,7 +156,7 @@ If prompted, enter your GitHub credentials. For authentication, you may need to:
 
 #### Issue: pyDESeq2 installation fails
 **Solution**: This is rare but can happen. Try:
-1. Specify exact version: `pydeseq2==0.4.0`
+1. Specify exact version: `pydeseq2==0.5.2`
 2. Check Streamlit Cloud logs for specific errors
 
 ---

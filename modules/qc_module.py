@@ -17,6 +17,8 @@ import sys
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from config import config
+from modules.counting_module import set_count_matrix
+from srnatlas.core.post_align_qc import analyze_bam_basic
 from utils.plotting import (
     plot_read_length_distribution,
     plot_quality_distribution,
@@ -55,7 +57,7 @@ def analyze_fastq_basic(fastq_file: Path, max_reads: int = 100000) -> Dict:
 
 
 @st.cache_data(show_spinner=False, ttl=3600)
-def _analyze_fastq_basic_cached(_file_hash: str, fastq_file_path: str, max_reads: int = 100000) -> Dict:
+def _analyze_fastq_basic_cached(file_hash: str, fastq_file_path: str, max_reads: int = 100000) -> Dict:
     """Cached implementation of FASTQ analysis"""
     import gzip
 
@@ -399,8 +401,8 @@ def check_rrna_contamination(
 
 @st.cache_data(show_spinner=False, ttl=3600)
 def _check_rrna_contamination_cached(
-    _ann_hash: str,
-    _count_hash: str,
+    ann_hash: str,
+    count_hash: str,
     annotations: pd.DataFrame,
     count_matrix: pd.DataFrame
 ) -> Dict:
@@ -1130,8 +1132,10 @@ def render_qc_upload():
 
                 st.success(f"Loaded count matrix: {counts.shape[0]} features × {counts.shape[1]} samples")
 
-                # Store in session state
-                st.session_state.count_matrix = counts
+                # The uploader keeps its file on every rerun; load each file once
+                if st.session_state.get('_count_upload_id') != count_file.file_id:
+                    set_count_matrix(counts)
+                    st.session_state._count_upload_id = count_file.file_id
 
                 if annot_file:
                     annot_file.seek(0)
@@ -1474,7 +1478,7 @@ def analyze_fastq_contamination(fastq_file: Path, max_reads: int = 50000) -> Dic
 
 
 @st.cache_data(show_spinner=False, ttl=3600)
-def _analyze_fastq_contamination_cached(_file_hash: str, fastq_file_path: str, max_reads: int = 50000) -> Dict:
+def _analyze_fastq_contamination_cached(file_hash: str, fastq_file_path: str, max_reads: int = 50000) -> Dict:
     """Cached implementation of contamination analysis"""
     import gzip
     from collections import Counter
@@ -1773,7 +1777,7 @@ def render_contamination_check():
                 st.success(f"Filtered: {len(counts)} → {len(filtered_counts)} features")
 
                 if st.button("💾 Save Filtered Counts"):
-                    st.session_state.count_matrix = filtered_counts
+                    set_count_matrix(filtered_counts, st.session_state.get('sample_stats'))
                     st.success("Filtered count matrix saved!")
 
         else:
@@ -1795,136 +1799,29 @@ def render_contamination_check():
         """)
 
 
-def analyze_bam_file(bam_file: Path, max_reads: int = 100000) -> Dict:
-    """
-    Analyze BAM file for post-alignment QC metrics (cached wrapper)
-
-    Args:
-        bam_file: Path to BAM file
-        max_reads: Maximum reads to sample
-
-    Returns:
-        Dictionary with alignment QC metrics
-    """
-    file_hash = hash_file(bam_file)
-    return _analyze_bam_file_cached(file_hash, str(bam_file), max_reads)
-
-
-@st.cache_data(show_spinner=False, ttl=3600)
-def _analyze_bam_file_cached(_file_hash: str, bam_file_path: str, max_reads: int = 100000) -> Dict:
-    """Cached implementation of BAM analysis"""
-    import subprocess
-
-    bam_file = Path(bam_file_path)
-    result = {
+def analyze_bam_file(bam_file: Path) -> Dict:
+    """Post-alignment QC metrics of one BAM file, counting each read once"""
+    stats = analyze_bam_basic(bam_file, stranded_reference=config.alignment.forward_only)
+    if stats['status'] != 'success':
+        return stats
+    return {
         'status': 'success',
-        'total_reads': 0,
-        'mapped_reads': 0,
-        'unmapped_reads': 0,
-        'mapping_rate': 0.0,
-        'multi_mapped': 0,
-        'uniquely_mapped': 0,
-        'unique_rate': 0.0,
-        'length_distribution': {},
-        'mapq_distribution': {},
-        'strand_forward': 0,
-        'strand_reverse': 0,
-        'strand_bias': 0.0,
-        'mean_mapq': 0.0,
-        'lengths': [],
-        'mapqs': []
+        'total_reads': stats['total_reads'],
+        'mapped_reads': stats['mapped_reads'],
+        'unmapped_reads': stats['unmapped_reads'],
+        'mapping_rate': stats['mapping_rate'],
+        'uniquely_mapped': stats['unique_reads'],
+        'multi_mapped': stats['multi_mapped'],
+        'unique_rate': stats['unique_rate'],
+        'length_distribution': stats.get('length_distribution', {}),
+        'mean_aligned_length': stats.get('mean_length', 0.0),
+        'median_aligned_length': stats.get('median_length', 0.0),
+        'mapq_distribution': stats.get('mapq_distribution', {}),
+        'mean_mapq': stats.get('mean_mapq', 0.0),
+        'strand_forward': stats['forward_strand'],
+        'strand_reverse': stats['reverse_strand'],
+        'strand_qc': stats['strand_qc'],
     }
-
-    try:
-        # Get flagstat for overall stats
-        flagstat = subprocess.run(
-            ['samtools', 'flagstat', str(bam_file)],
-            capture_output=True, text=True
-        )
-
-        if flagstat.returncode == 0:
-            for line in flagstat.stdout.split('\n'):
-                if 'in total' in line:
-                    result['total_reads'] = int(line.split()[0])
-                elif 'mapped (' in line and 'primary' not in line:
-                    result['mapped_reads'] = int(line.split()[0])
-
-            if result['total_reads'] > 0:
-                result['mapping_rate'] = 100 * result['mapped_reads'] / result['total_reads']
-                result['unmapped_reads'] = result['total_reads'] - result['mapped_reads']
-
-        # Sample reads for detailed analysis
-        view_cmd = ['samtools', 'view', str(bam_file)]
-        view_result = subprocess.run(view_cmd, capture_output=True, text=True)
-
-        if view_result.returncode == 0:
-            lengths = []
-            mapqs = []
-            nh_tags = []  # Number of hits (multi-mapping)
-            forward_count = 0
-            reverse_count = 0
-            read_count = 0
-
-            for line in view_result.stdout.split('\n')[:max_reads]:
-                if not line or line.startswith('@'):
-                    continue
-
-                fields = line.split('\t')
-                if len(fields) < 11:
-                    continue
-
-                read_count += 1
-                flag = int(fields[1])
-                mapq = int(fields[4])
-                seq = fields[9]
-
-                # Read length
-                lengths.append(len(seq))
-
-                # Mapping quality
-                mapqs.append(mapq)
-
-                # Strand
-                if flag & 16:  # Reverse strand
-                    reverse_count += 1
-                else:
-                    forward_count += 1
-
-                # Check for NH tag (number of hits)
-                for field in fields[11:]:
-                    if field.startswith('NH:i:'):
-                        nh = int(field.split(':')[2])
-                        nh_tags.append(nh)
-                        break
-
-            # Calculate statistics
-            if lengths:
-                result['lengths'] = lengths[:10000]
-                result['length_distribution'] = dict(Counter(lengths))
-                result['mean_aligned_length'] = float(np.mean(lengths))
-                result['median_aligned_length'] = float(np.median(lengths))
-
-            if mapqs:
-                result['mapqs'] = mapqs[:10000]
-                result['mapq_distribution'] = dict(Counter(mapqs))
-                result['mean_mapq'] = float(np.mean(mapqs))
-
-            if nh_tags:
-                result['uniquely_mapped'] = sum(1 for nh in nh_tags if nh == 1)
-                result['multi_mapped'] = sum(1 for nh in nh_tags if nh > 1)
-                if len(nh_tags) > 0:
-                    result['unique_rate'] = 100 * result['uniquely_mapped'] / len(nh_tags)
-
-            result['strand_forward'] = forward_count
-            result['strand_reverse'] = reverse_count
-            if forward_count + reverse_count > 0:
-                result['strand_bias'] = abs(0.5 - forward_count / (forward_count + reverse_count))
-
-    except Exception as e:
-        result['status'] = 'error'
-        result['error'] = str(e)
-
-    return result
 
 
 def render_post_alignment_qc():
@@ -2021,7 +1918,7 @@ def render_post_alignment_qc():
                 'Uniquely Mapped': result.get('uniquely_mapped', 'N/A'),
                 'Multi-Mapped': result.get('multi_mapped', 'N/A'),
                 'Mean MAPQ': f"{result.get('mean_mapq', 0):.1f}",
-                'Strand Bias': f"{result.get('strand_bias', 0):.3f}"
+                'Strand Check': result.get('strand_qc', 'N/A')
             })
 
     if summary_data:
@@ -2081,9 +1978,9 @@ def render_post_alignment_qc():
     # Combine all lengths
     all_lengths = []
     for sample, result in post_qc.items():
-        if result['status'] == 'success' and result.get('lengths'):
-            for length in result['lengths']:
-                all_lengths.append({'Sample': sample, 'Length': length})
+        if result['status'] == 'success':
+            for length, reads in result.get('length_distribution', {}).items():
+                all_lengths.append({'Sample': sample, 'Length': length, 'Reads': reads})
 
     if all_lengths:
         lengths_df = pd.DataFrame(all_lengths)
@@ -2091,6 +1988,7 @@ def render_post_alignment_qc():
         fig = px.histogram(
             lengths_df,
             x='Length',
+            y='Reads',
             color='Sample',
             barmode='overlay',
             nbins=50,
@@ -2105,9 +2003,9 @@ def render_post_alignment_qc():
 
     all_mapqs = []
     for sample, result in post_qc.items():
-        if result['status'] == 'success' and result.get('mapqs'):
-            for mapq in result['mapqs']:
-                all_mapqs.append({'Sample': sample, 'MAPQ': mapq})
+        if result['status'] == 'success':
+            for mapq, reads in result.get('mapq_distribution', {}).items():
+                all_mapqs.append({'Sample': sample, 'MAPQ': mapq, 'Reads': reads})
 
     if all_mapqs:
         mapq_df = pd.DataFrame(all_mapqs)
@@ -2115,6 +2013,7 @@ def render_post_alignment_qc():
         fig = px.histogram(
             mapq_df,
             x='MAPQ',
+            y='Reads',
             color='Sample',
             barmode='overlay',
             title='Mapping Quality (MAPQ) Distribution',
@@ -2160,9 +2059,9 @@ def render_post_alignment_qc():
             # Low mapping rate
             if result.get('mapping_rate', 0) < 50:
                 warnings.append(f"⚠️ **{sample}**: Low mapping rate ({result['mapping_rate']:.1f}%)")
-            # High strand bias
-            if result.get('strand_bias', 0) > 0.2:
-                warnings.append(f"⚠️ **{sample}**: High strand bias ({result['strand_bias']:.3f})")
+            # Antisense reads on an RNA reference
+            if result.get('strand_qc', '').startswith(('WARNING', 'FAIL')):
+                warnings.append(f"⚠️ **{sample}**: Strand check: {result['strand_qc']}")
             # Low MAPQ
             if result.get('mean_mapq', 0) < 20:
                 warnings.append(f"⚠️ **{sample}**: Low mean mapping quality ({result['mean_mapq']:.1f})")
