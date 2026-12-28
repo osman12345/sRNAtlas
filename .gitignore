@@ -69,3 +69,7 @@ htmlcov/
 build/
 dist/
 *.egg-info/
+
+# User settings and saved projects
+.env
+output/
