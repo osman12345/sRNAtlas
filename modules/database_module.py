@@ -27,7 +27,7 @@ def check_bowtie() -> Tuple[bool, str]:
         result = subprocess.run(
             ['bowtie', '--version'],
             capture_output=True,
-            text=True
+            text=True, errors='replace'
         )
         if result.returncode == 0:
             version = result.stdout.split('\n')[0]

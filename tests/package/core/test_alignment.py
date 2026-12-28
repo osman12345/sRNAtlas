@@ -57,6 +57,14 @@ class TestCheckSamtoolsInstalled:
 
         assert result is True
 
+    def test_version_text_that_is_not_utf8(self, tmp_path, monkeypatch):
+        """Ubuntu's samtools prints the byte 0xab in its build flags."""
+        tool = tmp_path / "samtools"
+        tool.write_bytes(b"#!/bin/sh\necho 'samtools 1.19.2'\necho 'CFLAGS: \xabPKGBUILDDIR\xbb'\n")
+        tool.chmod(0o755)
+        monkeypatch.setenv("PATH", str(tmp_path), prepend=":")
+        assert alignment.check_samtools_installed()
+
     @mock.patch('subprocess.run')
     def test_check_samtools_installed_not_found(self, mock_run):
         """Test when samtools is not installed."""

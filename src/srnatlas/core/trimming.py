@@ -27,7 +27,7 @@ def check_cutadapt_installed() -> Tuple[bool, str]:
         result = subprocess.run(
             ['cutadapt', '--version'],
             capture_output=True,
-            text=True
+            text=True, errors='replace'
         )
         if result.returncode == 0:
             version = result.stdout.strip()
@@ -213,7 +213,7 @@ def run_cutadapt(
         result = subprocess.run(
             cmd,
             capture_output=True,
-            text=True,
+            text=True, errors='replace',
             timeout=3600  # 1 hour timeout
         )
 
@@ -235,7 +235,7 @@ def run_cutadapt(
             if clip_3p:
                 clip_cmd += ['-u', str(-clip_3p)]
             clipped = subprocess.run(
-                clip_cmd + [str(adapter_trimmed)], capture_output=True, text=True, timeout=3600
+                clip_cmd + [str(adapter_trimmed)], capture_output=True, text=True, errors='replace', timeout=3600
             )
             adapter_trimmed.unlink(missing_ok=True)
             if clipped.returncode != 0:

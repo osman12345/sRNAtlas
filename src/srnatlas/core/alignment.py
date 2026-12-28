@@ -34,7 +34,7 @@ def check_bowtie_installed() -> bool:
         result = subprocess.run(
             ['bowtie', '--version'],
             capture_output=True,
-            text=True,
+            text=True, errors='replace',
             timeout=10
         )
         return result.returncode == 0
@@ -56,7 +56,7 @@ def check_samtools_installed() -> bool:
         result = subprocess.run(
             ['samtools', '--version'],
             capture_output=True,
-            text=True,
+            text=True, errors='replace',
             timeout=10
         )
         return result.returncode == 0
@@ -114,7 +114,7 @@ def validate_bam_file(bam_file: Path) -> Dict:
         quickcheck = subprocess.run(
             ['samtools', 'quickcheck', str(bam_file)],
             capture_output=True,
-            text=True,
+            text=True, errors='replace',
             timeout=60
         )
 
@@ -126,7 +126,7 @@ def validate_bam_file(bam_file: Path) -> Dict:
         idxstats_result = subprocess.run(
             ['samtools', 'idxstats', str(bam_file)],
             capture_output=True,
-            text=True,
+            text=True, errors='replace',
             timeout=60
         )
 
@@ -235,7 +235,7 @@ def build_bowtie_index(
         result = subprocess.run(
             cmd,
             capture_output=True,
-            text=True,
+            text=True, errors='replace',
             timeout=3600
         )
 
@@ -558,7 +558,7 @@ def run_alignment(
         index_result = subprocess.run(
             ['samtools', 'index', '-@', str(threads), str(bam_file)],
             capture_output=True,
-            text=True,
+            text=True, errors='replace',
             timeout=600
         )
         if index_result.returncode != 0:

@@ -260,7 +260,7 @@ def get_flagstat(bam_file: Path) -> Dict:
         result = subprocess.run(
             ['samtools', 'flagstat', str(bam_file)],
             capture_output=True,
-            text=True,
+            text=True, errors='replace',
             timeout=300
         )
 

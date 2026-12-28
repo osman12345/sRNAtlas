@@ -117,7 +117,7 @@ def differential(config: Dict, counts_dir: Path, outdir: Path) -> None:
 def provenance(config: Dict, output: Path) -> None:
     """Record the settings and versions behind the results."""
     def tool(*command: str) -> str:
-        done = subprocess.run(command, capture_output=True, text=True, check=True)
+        done = subprocess.run(command, capture_output=True, text=True, errors="replace", check=True)
         return done.stdout.splitlines()[0].split()[-1]
 
     _write_json({

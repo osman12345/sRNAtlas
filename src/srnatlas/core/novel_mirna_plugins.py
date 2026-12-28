@@ -308,7 +308,7 @@ class MiRDeep2Backend(NovelMiRNABackend):
             mapper_result = subprocess.run(
                 mapper_cmd,
                 capture_output=True,
-                text=True,
+                text=True, errors='replace',
                 timeout=3600,
                 cwd=str(output_dir),
             )
@@ -337,7 +337,7 @@ class MiRDeep2Backend(NovelMiRNABackend):
             mirdeep_result = subprocess.run(
                 mirdeep_cmd,
                 capture_output=True,
-                text=True,
+                text=True, errors='replace',
                 timeout=7200,
                 cwd=str(output_dir),
             )
@@ -473,7 +473,7 @@ class MiRDeepP2Backend(NovelMiRNABackend):
             result = subprocess.run(
                 mirdeep_p2_cmd,
                 capture_output=True,
-                text=True,
+                text=True, errors='replace',
                 timeout=7200,
                 cwd=str(output_dir),
             )
@@ -616,7 +616,7 @@ class ShortStackBackend(NovelMiRNABackend):
             result = subprocess.run(
                 ss_cmd,
                 capture_output=True,
-                text=True,
+                text=True, errors='replace',
                 timeout=14400,  # 4 hours
             )
 

@@ -158,7 +158,7 @@ def miranda_version() -> Optional[str]:
     """Version of the installed miRanda, or None"""
     if shutil.which("miranda") is None:
         return None
-    done = subprocess.run(["miranda", "--version"], capture_output=True, text=True, timeout=10)
+    done = subprocess.run(["miranda", "--version"], capture_output=True, text=True, errors="replace", timeout=10)
     found = re.search(r"v(\d[\w.]*)", done.stdout + done.stderr)
     return found.group(1) if found else "unknown"
 
@@ -187,7 +187,7 @@ def run_miranda(mirnas: Dict[str, str], utrs: Dict[str, str], min_score: float =
         output = Path(temporary) / "hits.txt"
         command = ["miranda", *map(str, files), "-sc", str(min_score), "-en", str(max_energy),
                    "-quiet", "-out", str(output)] + (["-strict"] if strict else [])
-        done = subprocess.run(command, capture_output=True, text=True, timeout=3600)
+        done = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=3600)
         if done.returncode != 0 or not output.is_file():
             raise RuntimeError(f"miRanda failed: {(done.stderr or done.stdout)[-500:]}")
         hits = parse_miranda(output.read_text())

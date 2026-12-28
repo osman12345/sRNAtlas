@@ -22,7 +22,7 @@ UNASSIGNED = "unassigned"
 
 
 def _samtools(*arguments) -> None:
-    done = subprocess.run(["samtools", *map(str, arguments)], capture_output=True, text=True)
+    done = subprocess.run(["samtools", *map(str, arguments)], capture_output=True, text=True, errors="replace")
     if done.returncode:
         raise RuntimeError(f"samtools {arguments[0]} failed: {done.stderr.strip()}")
 

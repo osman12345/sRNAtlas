@@ -98,7 +98,7 @@ def validate_bam_before_counting(bam_file: Path) -> Tuple[bool, str]:
         result = subprocess.run(
             ['samtools', 'quickcheck', str(bam_file)],
             capture_output=True,
-            text=True,
+            text=True, errors='replace',
             timeout=30
         )
         if result.returncode != 0:

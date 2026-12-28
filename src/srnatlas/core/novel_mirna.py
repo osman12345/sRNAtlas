@@ -287,7 +287,7 @@ def predict_hairpin_structure(sequence: str) -> Optional[Dict]:
         result = subprocess.run(
             ["RNAfold", "--version"],
             capture_output=True,
-            text=True,
+            text=True, errors='replace',
             timeout=5,
         )
         rnafold_available = result.returncode == 0
@@ -304,7 +304,7 @@ def predict_hairpin_structure(sequence: str) -> Optional[Dict]:
             ["RNAfold", "--noPS"],
             input=sequence,
             capture_output=True,
-            text=True,
+            text=True, errors='replace',
             timeout=30,
         )
 
