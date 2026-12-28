@@ -544,7 +544,7 @@ If you use sRNAtlas in your research, please cite:
   title = {sRNAtlas: A Comprehensive Platform for Small RNA-seq Analysis},
   year = {2026},
   url = {https://github.com/osman12345/sRNAtlas},
-  version = {v0.1.0}
+  version = {1.4.0}
 }
 ```
 
@@ -552,7 +552,11 @@ If you use sRNAtlas in your research, please cite:
 
 ## License
 
+Copyright (C) 2026 Ayman Osman
+
 This project is licensed under the **GNU Affero General Public License v3.0 or later** (AGPL-3.0-or-later).
+
+You may use, change and share sRNAtlas for free. If you share a changed version, or let others use one over a network, you must offer them its source code under the same license.
 
 See the [LICENSE](LICENSE) file for details, or read the full license at: https://www.gnu.org/licenses/agpl-3.0.html
 

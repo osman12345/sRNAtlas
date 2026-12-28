@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,6 +7,9 @@ name = "srnatlas"
 dynamic = ["version"]
 description = "Small RNA-seq analysis: trimming, alignment, counting, isomiRs and differential expression"
 readme = "README.md"
+license = "AGPL-3.0-or-later"
+license-files = ["LICENSE"]
+authors = [{ name = "Ayman Osman" }]
 requires-python = ">=3.10"
 dependencies = [
     "numpy>=1.24",
@@ -24,6 +27,9 @@ dependencies = [
 [project.optional-dependencies]
 workflow = ["snakemake>=8.4,<9"]
 test = ["pytest>=7"]
+
+[project.urls]
+Repository = "https://github.com/osman12345/sRNAtlas"
 
 [project.scripts]
 srnatlas = "srnatlas.cli:main"

@@ -340,7 +340,7 @@ srna_webtool/
 ### Create `pyproject.toml`:
 ```toml
 [build-system]
-requires = ["setuptools>=61.0", "wheel"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -348,7 +348,7 @@ name = "srna-webtool"
 version = "1.0.0"
 description = "Web-based small RNA-seq analysis tool"
 readme = "README.md"
-license = {text = "MIT"}
+license = "AGPL-3.0-or-later"
 authors = [
     {name = "Your Name", email = "your.email@example.com"}
 ]
@@ -356,7 +356,6 @@ classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Science/Research",
     "Topic :: Scientific/Engineering :: Bio-Informatics",
-    "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",

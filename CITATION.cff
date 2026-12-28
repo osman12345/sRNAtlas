@@ -1,0 +1,11 @@
+cff-version: 1.2.0
+message: "If you use sRNAtlas in your research, please cite it as below."
+type: software
+title: "sRNAtlas: A Comprehensive Platform for Small RNA-seq Analysis"
+authors:
+  - family-names: Osman
+    given-names: Ayman
+version: 1.4.0
+license: AGPL-3.0-or-later
+url: "https://github.com/osman12345/sRNAtlas"
+repository-code: "https://github.com/osman12345/sRNAtlas"
