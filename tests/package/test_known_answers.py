@@ -155,6 +155,22 @@ def test_random_base_clipping(tmp_path):
     assert sorted(p.name for p in tmp_path.iterdir()) == ["in.fastq", "out.fastq"]
 
 
+def test_low_quality_bases_do_not_hide_the_adapter(tmp_path):
+    """Quality trimming must not leave the first adapter bases on the insert."""
+    insert = "TAGCTTATCAGACTGATGTTGAC"
+    read = insert + ADAPTER[:14]
+    quality = "I" * (len(insert) + 2) + "#" * 12
+    source, out = tmp_path / "in.fastq", tmp_path / "out.fastq"
+    weak_end = insert[:-2] + "GT"
+    source.write_text(f"@a\n{read}\n+\n{quality}\n" * 30
+                      + f"@b\n{weak_end + ADAPTER[:14]}\n+\n{'I' * 21 + '#' * 16}\n" * 10
+                      + f"@c\n{'ACGTTGCA' * 5}\n+\n{'I' * 20 + '#' * 20}\n" * 5)  # no adapter
+    result = run_cutadapt(source, out, ADAPTER, quality_cutoff=20)
+    assert out.read_text().splitlines()[1::4] == [insert] * 30 + [insert[:-2]] * 10
+    assert (result["total_reads"], result["reads_written"], result["reads_too_long"]) == (45, 40, 5)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["in.fastq", "out.fastq"]
+
+
 def test_differential_expression_adjusts_for_batch():
     rng = np.random.default_rng(0)
     samples = [f"s{i}" for i in range(8)]

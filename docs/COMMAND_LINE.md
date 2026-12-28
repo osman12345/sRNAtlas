@@ -21,6 +21,20 @@ srnatlas reference hsa --outdir references    # also: mmu (mouse), dre (zebrafis
 - An existing set is never changed. Keep one set for a whole project: names and
   sequences differ between miRBase releases.
 
+## Demo
+
+```bash
+srnatlas demo references/hsa --outdir srnatlas_demo   # downloads about 125 MB
+srnatlas run srnatlas_demo/config.yaml
+```
+
+Human MCF-7 cells in normal oxygen and after 48 hours of hypoxia, two samples
+each: the first million reads of runs in
+[GSE47602](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE47602), published by
+[Camps et al. 2014](https://doi.org/10.1186/1476-4598-13-28). miR-210-3p should be
+about 4 times higher in hypoxia. In the app, *DE Analysis > Demo vs paper* compares
+all published miRNAs.
+
 ## Configuration
 
 ```yaml

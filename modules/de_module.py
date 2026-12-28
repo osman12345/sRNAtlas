@@ -12,6 +12,8 @@ import sys
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from modules.counting_module import sample_columns, set_count_matrix
+from modules.demo_module import render_paper_comparison
+from srnatlas.core import demo
 from srnatlas.core.differential import (
     apply_global_fdr, run_pydeseq2_analysis, significance_column,
 )
@@ -23,22 +25,6 @@ from utils.plotting import (
     plot_sample_correlation
 )
 from utils.error_handling import ErrorClassifier, format_error_for_streamlit
-
-
-@st.cache_data(show_spinner=False)
-def load_demo_dataset():
-    """Load the demo dataset for testing (cached)"""
-    demo_dir = Path(__file__).parent.parent / "data" / "demo"
-
-    counts_file = demo_dir / "demo_counts.csv"
-    metadata_file = demo_dir / "demo_metadata.csv"
-
-    if counts_file.exists() and metadata_file.exists():
-        counts = pd.read_csv(counts_file, index_col=0)
-        metadata = pd.read_csv(metadata_file)
-        return counts, metadata
-    else:
-        return None, None
 
 
 def render_figure_download_buttons(fig, name: str):
@@ -156,11 +142,12 @@ def render_de_page():
 
     st.info("This tool uses **pyDESeq2** for differential expression analysis - a Python implementation of the DESeq2 algorithm.")
 
-    tab1, tab2, tab3, tab4 = st.tabs([
+    tab1, tab2, tab3, tab4, tab5 = st.tabs([
         "📁 Setup",
         "▶️ Run Analysis",
         "📊 Results",
-        "📈 Visualizations"
+        "📈 Visualizations",
+        "📄 Demo vs paper"
     ])
 
     with tab1:
@@ -175,6 +162,9 @@ def render_de_page():
     with tab4:
         render_de_visualizations()
 
+    with tab5:
+        render_paper_comparison()
+
 
 def render_de_setup():
     """Render DE setup section"""
@@ -185,19 +175,14 @@ def render_de_setup():
 
     col1, col2 = st.columns([1, 2])
     with col1:
-        if st.button("📦 Load Demo Dataset", type="secondary", width="stretch"):
-            with st.spinner("Loading demo dataset..."):
-                counts, metadata = load_demo_dataset()
-                if counts is not None and metadata is not None:
-                    set_count_matrix(counts)
-                    st.session_state.sample_metadata = metadata
-                    st.success("✅ Demo dataset loaded!")
-                    st.rerun()
-                else:
-                    st.error("Demo dataset files not found.")
+        if st.button("📦 Load demo counts", type="secondary", width="stretch"):
+            set_count_matrix(demo.demo_counts())
+            st.session_state.sample_metadata = demo.demo_metadata()
+            st.rerun()
 
     with col2:
-        st.caption("Load a sample miRNA dataset to try the tool immediately. Contains 50 miRNAs across 6 samples (Control vs Treatment).")
+        st.caption(f"Human MCF-7 cells, normal oxygen and 48 h of hypoxia, two samples each ([{demo.PAPER}]({demo.PAPER_URL})). "
+                   "To start from the reads instead, use **Load demo** on the Home page.")
 
     st.divider()
 

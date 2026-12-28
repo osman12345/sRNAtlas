@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Alignment page: option for genome references (both strands)
 - Versioned reference sets for human, mouse and zebrafish (miRBase 23.1), `srnatlas reference`
 - Reads are assigned to miRNA or another RNA type, with a table of RNA types per sample
+- Demo: human MCF-7 cells in hypoxia (GSE47602), with a comparison against Camps et al. 2014. *Load demo* in the app, `srnatlas demo` on the command line
 - Counting page: miRNAs are counted from hairpin alignments, isomiRs included
 
 ### Changed
@@ -27,6 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - RNAcentral download: its species and RNA type filters had no effect, so it returned unrelated sequences
 
 ### Fixed
+- Quality trimming ran before adapter removal and could leave one or two adapter bases on a read
+- Trimming page: adapter error rate, *Trim N bases* and *Discard reads without adapter* had no effect
 - let-7 was not recognised as a miRNA
 - All multi-mapper modes gave the same counts
 - Strand check failed correctly stranded libraries

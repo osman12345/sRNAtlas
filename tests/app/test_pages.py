@@ -237,3 +237,25 @@ def test_new_counts_replace_old_annotated_counts(experiment):
 def test_whole_app_starts():
     app = AppTest.from_file(str(Path(__file__).parents[2] / "app" / "main.py"), default_timeout=60)
     run(app)
+
+
+def test_demo_counts_against_paper():
+    app = click(page("de_module", "render_de_page"), "Load demo counts")
+    app = click(app, "Run ")
+    values = {m.label: m.value for m in app.metric}
+    same, tested = map(int, values["Same direction, 100+ reads"].split(" of "))
+    assert same == tested >= 20
+
+
+def test_demo_reads_select_adapter(tmp_path, monkeypatch):
+    from srnatlas.core import demo
+
+    paths = {s: tmp_path / f"{s}.fastq.gz" for s in demo.RUNS}
+    for path in paths.values():
+        path.write_bytes(b"x")
+    monkeypatch.setattr(demo, "download_demo", lambda directory, progress: paths)
+    home = click(page("demo_module", "render_demo_loader"), "Load demo")
+    assert any("4 samples" in s.value for s in home.success)
+    state = {k: home.session_state[k] for k in ("project_fastq_files", "project_fastq_names", "sample_metadata")}
+    trimming = page("trimming_module", "render_trimming_page", **state)
+    assert trimming.session_state["trim_adapter_3"] == demo.ADAPTER

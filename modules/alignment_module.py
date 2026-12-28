@@ -14,6 +14,8 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from config import config
 from utils.error_handling import ErrorClassifier, format_error_for_streamlit
 from utils.file_handlers import validate_safe_path
+from modules.demo_module import demo_reads_loaded
+from srnatlas.core import demo
 from srnatlas.core import alignment as core_alignment
 from srnatlas.core.composition import align_by_priority
 from srnatlas.core.reference_sets import ReferenceSet, list_reference_sets, load_reference_set
@@ -149,6 +151,12 @@ brew install bowtie samtools
         render_alignment_results()
 
 
+def species_index(sets: dict) -> int:
+    """Position of the set to preselect: the demo is human"""
+    codes = [s.info['code'] for s in sets.values()]
+    return codes.index(demo.SPECIES) if demo_reads_loaded() and demo.SPECIES in codes else 0
+
+
 def render_alignment_setup():
     """Render alignment setup section"""
     st.subheader("Reference Setup")
@@ -177,7 +185,7 @@ def render_alignment_setup():
             st.session_state.reference_index = None
             st.warning("No reference set yet. Add a species on the **🗄️ Databases** page.")
         else:
-            chosen = st.selectbox("Species", options=list(sets), format_func=lambda p: sets[p].label)
+            chosen = st.selectbox("Species", options=list(sets), index=species_index(sets), format_func=lambda p: sets[p].label)
             st.session_state.reference_set = chosen
             st.session_state.reference_index = str(Path(chosen) / "hairpin")
             st.session_state.reference_fasta = str(sets[chosen].mature)

@@ -17,6 +17,9 @@ import sys
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from config import config
+from modules.demo_module import demo_reads_loaded
+from srnatlas.core import demo
+from srnatlas.core.trimming import batch_trim_files, check_cutadapt_installed
 
 
 # Common adapter sequences for small RNA libraries organized by platform
@@ -321,273 +324,6 @@ ADAPTER_PLATFORMS = {
 }
 
 
-def check_cutadapt() -> Tuple[bool, str]:
-    """Check if cutadapt is installed and get version"""
-    try:
-        result = subprocess.run(
-            ['cutadapt', '--version'],
-            capture_output=True,
-            text=True
-        )
-        if result.returncode == 0:
-            version = result.stdout.strip()
-            return True, version
-        return False, "Not found"
-    except FileNotFoundError:
-        return False, "Not installed"
-
-
-def run_cutadapt(
-    input_file: Path,
-    output_file: Path,
-    adapter_3: str,
-    adapter_5: Optional[str] = None,
-    min_length: int = 18,
-    max_length: int = 35,
-    quality_cutoff: int = 20,
-    trim_n: bool = True,
-    discard_untrimmed: bool = False,
-    cores: int = 4,
-    error_rate: float = 0.1
-) -> Dict:
-    """
-    Run cutadapt on a single FASTQ file
-
-    Args:
-        input_file: Input FASTQ file path
-        output_file: Output trimmed FASTQ file path
-        adapter_3: 3' adapter sequence
-        adapter_5: Optional 5' adapter sequence
-        min_length: Minimum read length after trimming
-        max_length: Maximum read length after trimming
-        quality_cutoff: Quality score cutoff for trimming
-        trim_n: Whether to trim N bases from ends
-        discard_untrimmed: Whether to discard reads without adapters
-        cores: Number of CPU cores to use
-        error_rate: Maximum error rate for adapter matching
-
-    Returns:
-        Dictionary with trimming statistics
-    """
-    # Validate parameters
-    if min_length > max_length:
-        return {
-            'status': 'error',
-            'error': f'min_length ({min_length}) cannot exceed max_length ({max_length})'
-        }
-
-    if not adapter_3:
-        return {
-            'status': 'error',
-            'error': 'No 3\' adapter sequence provided'
-        }
-
-    # Build cutadapt command
-    cmd = [
-        'cutadapt',
-        '-a', adapter_3,  # 3' adapter
-        '-m', str(min_length),  # Minimum length
-        '-M', str(max_length),  # Maximum length
-        '-q', str(quality_cutoff),  # Quality cutoff
-        '-e', str(error_rate),  # Error rate
-        '-j', str(cores),  # Cores
-        '-o', str(output_file),  # Output
-    ]
-
-    # Optional parameters
-    if adapter_5:
-        cmd.extend(['-g', adapter_5])  # 5' adapter
-
-    if trim_n:
-        cmd.append('--trim-n')
-
-    if discard_untrimmed:
-        cmd.append('--discard-untrimmed')
-
-    # Add input file
-    cmd.append(str(input_file))
-
-    try:
-        # Verify input file exists and has content
-        if not input_file.exists():
-            return {
-                'status': 'error',
-                'error': f'Input file not found: {input_file}'
-            }
-
-        file_size = input_file.stat().st_size
-        if file_size == 0:
-            return {
-                'status': 'error',
-                'error': f'Input file is empty: {input_file}'
-            }
-
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=3600  # 1 hour timeout
-        )
-
-        if result.returncode != 0:
-            return {
-                'status': 'error',
-                'error': result.stderr or result.stdout or 'Unknown error'
-            }
-
-        # Parse cutadapt output (cutadapt reports to stderr)
-        # Try stderr first, then stdout (some versions differ)
-        output_text = result.stderr if result.stderr else result.stdout
-        stats = parse_cutadapt_output(output_text)
-
-        # If no reads parsed, store raw output for debugging
-        if stats['total_reads'] == 0:
-            stats['debug_stderr'] = result.stderr[:1000] if result.stderr else 'No stderr output'
-            stats['debug_stdout'] = result.stdout[:1000] if result.stdout else 'No stdout output'
-            stats['input_file_size'] = file_size
-            stats['debug_cmd'] = ' '.join(cmd)
-
-        stats['status'] = 'success'
-        stats['output_file'] = str(output_file)
-
-        return stats
-
-    except subprocess.TimeoutExpired:
-        return {
-            'status': 'error',
-            'error': 'Trimming timed out (>1 hour)'
-        }
-    except Exception as e:
-        return {
-            'status': 'error',
-            'error': str(e)
-        }
-
-
-def parse_cutadapt_output(stderr: str) -> Dict:
-    """Parse cutadapt stderr output for statistics"""
-    stats = {
-        'total_reads': 0,
-        'reads_with_adapter': 0,
-        'reads_written': 0,
-        'reads_too_short': 0,
-        'reads_too_long': 0,
-        'total_bp_input': 0,
-        'total_bp_output': 0,
-        'adapter_trimmed_bp': 0,
-        'quality_trimmed_bp': 0
-    }
-
-    # Parse statistics from cutadapt output
-    patterns = {
-        'total_reads': r'Total reads processed:\s+([\d,]+)',
-        'reads_with_adapter': r'Reads with adapters:\s+([\d,]+)',
-        'reads_written': r'Reads written \(passing filters\):\s+([\d,]+)',
-        'reads_too_short': r'Reads that were too short:\s+([\d,]+)',
-        'reads_too_long': r'Reads that were too long:\s+([\d,]+)',
-        'total_bp_input': r'Total basepairs processed:\s+([\d,]+)',
-        'total_bp_output': r'Total written \(filtered\):\s+([\d,]+)',
-    }
-
-    for key, pattern in patterns.items():
-        match = re.search(pattern, stderr)
-        if match:
-            stats[key] = int(match.group(1).replace(',', ''))
-
-    # Calculate percentages
-    if stats['total_reads'] > 0:
-        stats['adapter_rate'] = 100 * stats['reads_with_adapter'] / stats['total_reads']
-        stats['pass_rate'] = 100 * stats['reads_written'] / stats['total_reads']
-    else:
-        stats['adapter_rate'] = 0
-        stats['pass_rate'] = 0
-
-    return stats
-
-
-def batch_trim_files(
-    input_files: List[Path],
-    output_dir: Path,
-    adapter_3: str,
-    adapter_5: Optional[str] = None,
-    min_length: int = 18,
-    max_length: int = 35,
-    quality_cutoff: int = 20,
-    cores: int = 4,
-    progress_callback=None
-) -> Tuple[List[Path], pd.DataFrame]:
-    """
-    Batch trim multiple FASTQ files
-
-    Args:
-        input_files: List of input FASTQ file paths
-        output_dir: Output directory for trimmed files
-        adapter_3: 3' adapter sequence
-        adapter_5: Optional 5' adapter sequence
-        min_length: Minimum read length
-        max_length: Maximum read length
-        quality_cutoff: Quality cutoff
-        cores: Number of CPU cores
-        progress_callback: Optional progress callback function
-
-    Returns:
-        Tuple of (output file paths, statistics dataframe)
-    """
-    output_dir.mkdir(parents=True, exist_ok=True)
-
-    output_files = []
-    all_stats = []
-
-    for i, input_file in enumerate(input_files):
-        if progress_callback:
-            try:
-                progress_callback(i / len(input_files), f"Trimming {input_file.name}...")
-            except Exception:
-                pass  # Don't let UI callback failure stop processing
-
-        # Generate output filename
-        stem = input_file.stem
-        if stem.endswith('.fastq'):
-            stem = stem[:-6]
-        elif stem.endswith('.fq'):
-            stem = stem[:-3]
-
-        output_file = output_dir / f"{stem}_trimmed.fastq.gz"
-
-        # Run cutadapt
-        stats = run_cutadapt(
-            input_file=input_file,
-            output_file=output_file,
-            adapter_3=adapter_3,
-            adapter_5=adapter_5,
-            min_length=min_length,
-            max_length=max_length,
-            quality_cutoff=quality_cutoff,
-            cores=cores
-        )
-
-        stats['sample'] = input_file.stem
-
-        # Check if output file was created and has content
-        if stats['status'] == 'success':
-            if output_file.exists():
-                output_size = output_file.stat().st_size
-                stats['output_size'] = output_size
-                if output_size > 0:
-                    output_files.append(output_file)
-                else:
-                    stats['warning'] = 'Output file is empty'
-            else:
-                stats['warning'] = 'Output file not created'
-
-        all_stats.append(stats)
-
-    # Create statistics dataframe
-    stats_df = pd.DataFrame(all_stats)
-
-    return output_files, stats_df
-
-
 def render_trimming_page():
     """Render the adapter trimming page"""
     st.header("✂️ Adapter Trimming")
@@ -598,7 +334,7 @@ def render_trimming_page():
     """)
 
     # Check cutadapt installation
-    cutadapt_ok, version = check_cutadapt()
+    cutadapt_ok, version = check_cutadapt_installed()
 
     if cutadapt_ok:
         st.success(f"✅ Cutadapt {version} installed")
@@ -735,6 +471,8 @@ def render_trimming_settings():
     preset = st.selectbox(
         "Adapter Preset",
         options=platform_adapters,
+        index=(platform_adapters.index(demo.ADAPTER_PRESET)
+               if demo_reads_loaded() and demo.ADAPTER_PRESET in platform_adapters else 0),
         help="Select your library prep kit or choose Custom"
     )
 
@@ -840,7 +578,7 @@ def render_trimming_settings():
         quality_cutoff = st.slider(
             "Quality Cutoff (Phred)",
             0, 30, 20,
-            help="Trim low-quality bases from 3' end"
+            help="Trim low-quality bases from the 3' end, after the adapter is removed"
         )
 
     with col2:
@@ -933,7 +671,10 @@ def render_trimming_settings():
                 max_length=max_length,
                 quality_cutoff=quality_cutoff,
                 cores=cores,
-                progress_callback=update_progress
+                progress_callback=update_progress,
+                trim_n=trim_n,
+                discard_untrimmed=discard_untrimmed,
+                error_rate=error_rate
             )
 
         progress_bar.progress(1.0)

@@ -14,7 +14,8 @@ from typing import List, Optional
 
 from . import steps
 from .config import ConfigError, load_config
-from .core.reference_sets import build_reference_set, supported_species
+from .core.demo import write_demo_project
+from .core.reference_sets import build_reference_set, load_reference_set, supported_species
 
 SNAKEFILE = Path(__file__).parent / "workflow" / "Snakefile"
 
@@ -55,6 +56,10 @@ def _parser() -> argparse.ArgumentParser:
     reference.add_argument("--mature", type=Path, help="your own mature miRNA FASTA")
     reference.add_argument("--other", type=Path, help="FASTA of other RNAs, sequences named type|name")
     reference.add_argument("--threads", type=int, default=4)
+
+    demo = commands.add_parser("demo", help="download the demo data (MCF-7 cells, hypoxia)")
+    demo.add_argument("reference", type=Path, help="human reference set, made with 'srnatlas reference hsa'")
+    demo.add_argument("--outdir", type=Path, default=Path("srnatlas_demo"))
     return parser
 
 
@@ -83,6 +88,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                 args.code, args.outdir, args.hairpin, args.mature, args.other, args.threads)
             print(json.dumps(made.info["sequences"], indent=2))
             print(f"Use it in your configuration:\n\nreference:\n  set: {made.path.resolve()}")
+            return 0
+        if args.command == "demo":
+            load_reference_set(args.reference)
+            print(f"Run it with:\n\nsrnatlas run {write_demo_project(args.outdir, args.reference)}")
             return 0
         config = load_config(args.config)
         if args.command == "trim":

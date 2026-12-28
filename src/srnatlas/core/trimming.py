@@ -122,7 +122,9 @@ def run_cutadapt(
         adapter_5: Optional 5' adapter sequence
         min_length: Minimum read length after trimming (default: 18)
         max_length: Maximum read length after trimming (default: 35)
-        quality_cutoff: Quality score cutoff for trimming (default: 20)
+        quality_cutoff: Quality score cutoff for trimming the 3' end (default: 20).
+            Applied after the adapter is gone: cutting first can leave one or two
+            adapter bases, too few to recognise, on the insert.
         trim_n: Whether to trim N bases from ends (default: True)
         discard_untrimmed: Whether to discard reads without adapters (default: False)
         cores: Number of CPU cores to use (default: 4)
@@ -164,9 +166,10 @@ def run_cutadapt(
     if clip and adapter_5:
         return {'status': 'error', 'error': 'Clipping cannot be combined with a 5\' adapter'}
 
-    # cutadapt applies -u before adapter removal, so clipping is a second pass.
+    # cutadapt clips and quality-trims before adapter removal, so both are a second pass.
+    second_pass = bool(clip or quality_cutoff)
     output_file = Path(output_file)
-    adapter_trimmed = output_file.with_name(f'unclipped_{output_file.name}') if clip else output_file
+    adapter_trimmed = output_file.with_name(f'first_{output_file.name}') if second_pass else output_file
 
     # Build cutadapt command. Length limits apply to the clipped insert.
     cmd = [
@@ -174,7 +177,6 @@ def run_cutadapt(
         '-a', adapter_3,  # 3' adapter
         '-m', str(min_length + clip),  # Minimum length
         '-M', str(max_length + clip),  # Maximum length
-        '-q', str(quality_cutoff),  # Quality cutoff
         '-e', str(error_rate),  # Error rate
         '-j', str(cores),  # Cores
         '-o', str(adapter_trimmed),  # Output
@@ -221,8 +223,13 @@ def run_cutadapt(
                 'error': result.stderr or result.stdout or 'Unknown error'
             }
 
-        if clip:
-            clip_cmd = ['cutadapt', '-j', str(cores), '-o', str(output_file)]
+        second_output = None
+        if second_pass:
+            clip_cmd = ['cutadapt', '-j', str(cores), '-m', str(min_length), '-o', str(output_file)]
+            if quality_cutoff:
+                clip_cmd += ['-q', str(quality_cutoff)]
+            if trim_n:
+                clip_cmd.append('--trim-n')
             if clip_5p:
                 clip_cmd += ['-u', str(clip_5p)]
             if clip_3p:
@@ -232,12 +239,20 @@ def run_cutadapt(
             )
             adapter_trimmed.unlink(missing_ok=True)
             if clipped.returncode != 0:
-                return {'status': 'error', 'error': clipped.stderr or 'Clipping failed'}
+                return {'status': 'error', 'error': clipped.stderr or 'Quality trimming failed'}
+            second_output = clipped.stderr or clipped.stdout
 
         # Parse cutadapt output (cutadapt reports to stderr)
         # Try stderr first, then stdout (some versions differ)
         output_text = result.stderr if result.stderr else result.stdout
         stats = parse_cutadapt_output(output_text)
+        if second_output:
+            second = parse_cutadapt_output(second_output)
+            stats['reads_too_short'] += second['reads_too_short']
+            stats['reads_written'] = second['reads_written']
+            stats['total_bp_output'] = second['total_bp_output']
+            if stats['total_reads']:
+                stats['pass_rate'] = 100 * stats['reads_written'] / stats['total_reads']
 
         # If no reads parsed, store raw output for debugging
         if stats['total_reads'] == 0:
@@ -275,7 +290,10 @@ def batch_trim_files(
     max_length: int = 35,
     quality_cutoff: int = 20,
     cores: int = 4,
-    progress_callback: Optional[Callable] = None
+    progress_callback: Optional[Callable] = None,
+    trim_n: bool = True,
+    discard_untrimmed: bool = False,
+    error_rate: float = 0.1
 ) -> Tuple[List[Path], pd.DataFrame]:
     """
     Trim multiple FASTQ files in batch.
@@ -290,6 +308,7 @@ def batch_trim_files(
         quality_cutoff: Quality cutoff (default: 20)
         cores: Number of CPU cores (default: 4)
         progress_callback: Optional callable(progress: float, message: str) for progress updates
+        trim_n, discard_untrimmed, error_rate: See run_cutadapt
 
     Returns:
         Tuple of:
@@ -339,7 +358,10 @@ def batch_trim_files(
             min_length=min_length,
             max_length=max_length,
             quality_cutoff=quality_cutoff,
-            cores=cores
+            cores=cores,
+            trim_n=trim_n,
+            discard_untrimmed=discard_untrimmed,
+            error_rate=error_rate
         )
 
         stats['sample'] = input_file.stem
