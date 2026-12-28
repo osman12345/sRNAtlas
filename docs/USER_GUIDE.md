@@ -295,8 +295,11 @@ Traffic-light quality assessment for each sample:
 If you use sRNAtlas in your research, please cite:
 
 ```
-sRNAtlas: A Comprehensive Platform for Small RNA-seq Analysis
+Osman A. sRNAtlas: A Comprehensive Platform for Small RNA-seq Analysis (2026).
+https://github.com/osman12345/sRNAtlas
 ```
+
+Please also give the version you used, shown at the bottom of the sidebar.
 
 ---
 

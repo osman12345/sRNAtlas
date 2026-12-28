@@ -219,7 +219,7 @@ def render_sidebar():
 
         # Show version at bottom
         st.divider()
-        st.caption(f"Version {__version__}")
+        st.caption(f"Version {__version__} · [Source code](https://github.com/osman12345/sRNAtlas) · AGPL-3.0")
 
         return selected
 

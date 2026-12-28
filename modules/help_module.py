@@ -1080,10 +1080,11 @@ def render_faq():
         If you use sRNAtlas in your research, please cite:
 
         ```
-        sRNAtlas: A Comprehensive Platform for Small RNA-seq Analysis
-        [Version BETA]
-        https://github.com/YOUR_USERNAME/sRNAtlas
+        Osman A. sRNAtlas: A Comprehensive Platform for Small RNA-seq Analysis (2026).
+        https://github.com/osman12345/sRNAtlas
         ```
+
+        Please also give the version you used, shown at the bottom of the sidebar.
 
         Also cite the underlying tools:
         - **Bowtie**: Langmead et al., Genome Biology 2009
