@@ -251,7 +251,7 @@ def render_module_reference():
 
         **Tabs:**
         - **Project Settings**: Name, organism, metadata
-        - **Data Upload**: Upload FASTQ files
+        - **Data Upload**: Upload FASTQ files, or import published reads by accession (GEO, SRA, ENA, DDBJ, ArrayExpress)
         - **Save/Load**: Save and restore projects
 
         **Session State Variables:**

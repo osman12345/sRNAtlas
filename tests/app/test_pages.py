@@ -284,3 +284,39 @@ def test_from_mirnas_to_target_genes(monkeypatch):
         app = page("enrichment_module", "render_enrichment_page", **state, **extra)
         assert app.session_state["enrichment_genes"] == ["E1", "E3"]
         assert app.session_state["enrichment_background"] == ["E1", "E2", "E3", "E4"]
+
+
+def test_import_from_public_repository(tmp_path, monkeypatch):
+    from config import config
+    from srnatlas.core import public_data
+
+    def files(run):
+        return [{"run": run, "url": "", "bytes": 100, "md5": "", "reads": 10}]
+
+    table = pd.DataFrame({
+        "sample": ["a", "b", "mrna"], "title": ["a", "b", "mrna"], "experiment": ["X1", "X2", "X3"],
+        "organism": "Homo sapiens", "strategy": ["miRNA-Seq", "miRNA-Seq", "RNA-Seq"], "paired": False,
+        "platform": "ILLUMINA", "reads": 10, "read_length": 36, "files": [files("R1"), files("R2"), files("R3")],
+        "study": "PRJNA1", "study_title": "Study", "bytes": 100})
+    monkeypatch.setattr(config.paths, "output_dir", tmp_path)
+    monkeypatch.setattr(public_data, "find_samples", lambda text: table)
+
+    def fake(url_files, sample, directory, reads, received):
+        path = public_data.sample_directory(directory, url_files, reads) / f"{sample}.fastq.gz"
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(b"x")
+        received(100)
+        return path
+
+    monkeypatch.setattr(public_data, "download_sample", fake)
+    app = page("project_module", "render_data_upload", sample_metadata=pd.DataFrame({"sample": ["old"]}))
+    app.text_input(key="public_accession").set_value("GSE1")
+    app = click(app, "Find samples")
+    app = click(app, "Import samples")
+    # The study says which libraries are small RNA, so the mRNA library is not selected.
+    assert app.session_state["project_fastq_names"] == ["a.fastq.gz", "b.fastq.gz"]
+    assert app.session_state["sample_metadata"] is None
+    assert app.session_state["organism"] == "Homo sapiens"
+    assert any("2 files loaded" in s.value for s in app.success)
+    app = click(app, "Clear Project Files")
+    assert not list((tmp_path / "imports").iterdir())

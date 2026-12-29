@@ -54,7 +54,7 @@ sRNAtlas is a web-based platform for comprehensive small RNA sequencing (sRNA-se
 ### Quick Start
 
 1. **Create Project**: Set up project name and organism
-2. **Upload Data**: Add FASTQ files
+2. **Add Data**: Upload FASTQ files, or import a published study by its accession (for example `GSE47602`)
 3. **Quality Control**: Assess read quality
 4. **Trim Adapters**: Remove adapter sequences
 5. **Build Reference**: Download and index reference database
@@ -159,7 +159,7 @@ Identify enriched pathways:
 ## Module Reference
 
 ### Project Module
-Organize your analysis: Create/name projects, upload FASTQ files, set organism and metadata, save/load project sessions.
+Organize your analysis: Create/name projects, upload FASTQ files or import them from GEO, SRA, ENA, DDBJ and ArrayExpress by accession, set organism and metadata, save/load project sessions.
 
 ### Quality Control Module
 Tabs: Upload Data, Read Statistics, Size Distribution, Contamination Check
