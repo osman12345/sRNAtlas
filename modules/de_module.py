@@ -11,6 +11,7 @@ import io
 import sys
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from modules import methods_log
 from modules.counting_module import sample_columns, set_count_matrix
 from modules.demo_module import render_paper_comparison
 from srnatlas.core import demo
@@ -176,7 +177,7 @@ def render_de_setup():
     col1, col2 = st.columns([1, 2])
     with col1:
         if st.button("📦 Load demo counts", type="secondary", width="stretch"):
-            set_count_matrix(demo.demo_counts())
+            set_count_matrix(demo.demo_counts(), source='demo')
             st.session_state.sample_metadata = demo.demo_metadata()
             st.rerun()
 
@@ -423,7 +424,16 @@ def render_run_de():
             for name, error in result['failed_contrasts'].items():
                 st.warning(f"Comparison {name} failed: {error}")
 
+            result['alpha'] = alpha
             st.session_state.de_results = result
+            groups = index_by_sample(metadata)[main_factor].astype(str)
+            groups = groups[groups.index.astype(str).isin([str(c) for c in sample_cols])]
+            methods_log.record('de', {
+                'factor': main_factor, 'covariate': covariate, 'comparisons': list(result['results']),
+                'failed': list(result['failed_contrasts']), 'alpha': alpha, 'global_fdr': apply_global,
+                'features': len(counts),
+                'groups': {g: [str(s) for s in names] for g, names in groups.groupby(groups).groups.items()},
+            }, ['pydeseq2', 'numpy', 'scipy', 'pandas'], after=['filtering', 'counting'])
 
             st.success("✅ Analysis complete!")
 

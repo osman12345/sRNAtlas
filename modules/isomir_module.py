@@ -11,6 +11,8 @@ from collections import defaultdict
 import plotly.express as px
 import plotly.graph_objects as go
 
+from modules import methods_log
+
 try:
     import pysam
     PYSAM_AVAILABLE = True
@@ -212,6 +214,8 @@ def render_analysis_tab():
             with st.spinner("Analyzing isomiRs..."):
                 results = detect_isomirs(bam_files, reference)
                 st.session_state.isomir_results = results
+                methods_log.record('isomirs', {'files': len(bam_files),
+                                               'min_reads': st.session_state.get('isomir_min_reads', 10)}, ['pysam'])
                 st.success("✅ Analysis complete!")
                 st.rerun()
 
@@ -657,6 +661,10 @@ def render_arm_switching_tab():
                             group_col, group1, group2
                         )
                         st.session_state.arm_switching_results = arm_results
+                        if 'error' not in arm_results:
+                            methods_log.record('arms', {'pairs': len(pairs), 'factor': group_col, 'test': str(group2),
+                                                        'reference': str(group1)}, ['scipy', 'numpy'],
+                                               after=['filtering', 'counting'])
                         st.rerun()
     else:
         st.warning("Upload sample metadata for between-group comparison")
@@ -664,6 +672,7 @@ def render_arm_switching_tab():
         # Allow analysis without groups (just show ratios)
         if st.button("📊 Show 5p/3p Ratios"):
             arm_results = calculate_arm_ratios(count_matrix, pairs)
+            methods_log.record('arms', {'pairs': len(pairs)}, ['numpy'], after=['filtering', 'counting'])
             st.session_state.arm_switching_results = arm_results
             st.rerun()
 

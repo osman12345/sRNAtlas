@@ -7,6 +7,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from config import config
+from modules import methods_log
 from srnatlas.core import demo
 from srnatlas.core.reference_sets import list_reference_sets
 
@@ -33,6 +34,9 @@ def load_demo(progress=None) -> None:
     # The files are shared by all users. "Clear Project Files" deletes this directory.
     st.session_state.project_fastq_dir = None
     st.session_state.sample_metadata = demo.demo_metadata()
+    methods_log.record('data', {
+        'source': 'demo', 'studies': ['GSE47602'], 'organism': "Homo sapiens", 'reads_per_sample': demo.READS,
+        'samples': {sample: run for sample, (run, _) in demo.RUNS.items()}})
 
 
 def render_demo_loader() -> None:

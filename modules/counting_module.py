@@ -7,6 +7,7 @@ import pandas as pd
 import numpy as np
 from pathlib import Path
 from typing import List, Optional
+import inspect
 import tempfile
 
 import sys
@@ -16,10 +17,11 @@ from config import config
 from utils.file_handlers import parse_fasta_annotations
 from utils.plotting import plot_rna_type_distribution
 from utils.error_handling import ErrorClassifier, format_error_for_streamlit
+from modules import methods_log
 from modules.mirna_lookup import reference_directory
 from srnatlas.core.mirnas import annotate_mirnas
 from srnatlas.core.composition import rna_composition
-from srnatlas.core.isomirs import isomir_matrix, mirna_matrix
+from srnatlas.core.isomirs import count_isomirs, isomir_matrix, mirna_matrix
 from srnatlas.core.reference_sets import load_reference_set
 from srnatlas.core.counting import (
     COUNTING_MODES, COUNTING_MODE_FRACTIONAL, COUNTING_MODE_PRIMARY, COUNTING_MODE_UNIQUE,
@@ -34,7 +36,8 @@ def sample_columns(counts: pd.DataFrame) -> List[str]:
     return [c for c in counts.select_dtypes(include=[np.number]).columns if c not in known]
 
 
-def set_count_matrix(counts: pd.DataFrame, sample_stats: Optional[pd.DataFrame] = None) -> None:
+def set_count_matrix(counts: pd.DataFrame, sample_stats: Optional[pd.DataFrame] = None, source: str = 'upload',
+                     after=(), **settings) -> None:
     """Store new counts and drop everything derived from the previous ones"""
     st.session_state.count_matrix = counts
     st.session_state.sample_stats = sample_stats
@@ -44,6 +47,11 @@ def set_count_matrix(counts: pd.DataFrame, sample_stats: Optional[pd.DataFrame] 
     st.session_state.rna_composition = None
     st.session_state.target_results = None
     st.session_state.enrichment_results = None
+    methods_log.forget('counting', 'filtering', 'de', 'targets', 'enrichment', 'arms')
+    if counts is not None:
+        methods_log.record('counting', {
+            'source': source, 'features': len(counts), 'samples': len(sample_columns(counts)), **settings,
+        }, [] if source in ('upload', 'demo') else ['pysam', 'pandas', 'numpy'], after=after)
 
 
 def annotate_count_matrix(count_matrix: pd.DataFrame, annotations: pd.DataFrame) -> pd.DataFrame:
@@ -63,7 +71,8 @@ def count_with_set(bam_files: List[Path], reference_path: str) -> None:
     counts = mirna_matrix(isomirs)
     counts = counts.loc[counts.sum(axis=1).sort_values(ascending=False).index]
     composition = rna_composition(bams, counts)
-    set_count_matrix(counts)
+    limits = {name: inspect.signature(count_isomirs).parameters[name].default for name in ('max_5p', 'max_3p')}
+    set_count_matrix(counts, source='reference set', after=['alignment'], **limits)
     st.session_state.isomir_counts = isomirs
     st.session_state.rna_composition = composition
 
@@ -270,7 +279,8 @@ def render_counting_input():
                 status_text.empty()
 
                 if count_matrix is not None:
-                    set_count_matrix(count_matrix, sample_stats)
+                    set_count_matrix(count_matrix, sample_stats, source='BAM files', mode=counting_mode,
+                                     min_mapq=min_mapq, after=['alignment'] if use_alignment_bams else [])
 
                     # Show mode-specific success message
                     mode_msg = COUNTING_MODES.get(counting_mode, counting_mode)
@@ -593,6 +603,11 @@ def render_filtering():
             st.session_state.annotated_counts = filtered_counts
         else:
             st.session_state.count_matrix = filtered_counts
+        log = st.session_state.get('methods_log') or {}
+        earlier = log['filtering']['record']['settings']['filters'] if 'filtering' in log else []
+        methods_log.record('filtering', {'filters': [*earlier, {
+            'min_cpm': min_cpm, 'min_samples': min_samples, 'before': len(counts), 'after': len(filtered_counts),
+        }]}, after=['counting'])
 
         st.success(f"Filter applied! {len(filtered_counts)} features remaining.")
 

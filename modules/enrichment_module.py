@@ -12,6 +12,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from config import config
+from modules import methods_log
 from modules.mirna_lookup import choose_significant, sequences_of, targetscan_table
 from srnatlas.core import enrichment, targets
 from srnatlas.core.mirnas import species_code
@@ -82,6 +83,7 @@ def choose_target_genes(found: pd.DataFrame) -> List[str]:
     chosen = st.multiselect(
         "miRNAs", options=available, default=available[:5],
         help="Many miRNAs together target most genes, and then no pathway stands out. Choose a few.")
+    st.session_state.enrichment_mirnas = chosen
     found = found[found['miRNA'].isin(chosen)]
     ids = 'Gene_ID' if 'Gene_ID' in found.columns else 'Target'
     if chosen:
@@ -110,9 +112,12 @@ def render_enrichment_input():
         + ["From DE Results", "Upload Gene List", "Manual Entry"])
 
     genes, code, table = [], None, None
+    origin = {'kind': 'list'}
+    st.session_state.mirna_selection = None
     if source == "From the Targets page":
         code = st.session_state.get('target_results_species')
         genes = choose_target_genes(predicted)
+        origin = {'kind': 'targets', 'step': 'targets'}
         table = targetscan_table(code) if code else None
     elif source == "From DE Results":
         if st.session_state.get('de_results') is None:
@@ -134,11 +139,13 @@ def render_enrichment_input():
                         st.warning("TargetScan has no targets for these miRNAs with this score.")
                     else:
                         genes = choose_target_genes(found)
+                        origin = {'kind': 'targets', 'step': 'de', 'max_score': max_score}
             elif sequences or any('mir-' in n.lower() or 'let-7' in n.lower() for n in names):
                 st.warning("Targets are built in for human, mouse and zebrafish. For other species, "
                            "predict targets on the **Targets** page first.")
             else:
                 genes = names
+                origin = {'kind': 'de', 'step': 'de'}
     elif source == "Upload Gene List":
         uploaded = st.file_uploader("Upload gene list (one gene per line)", type=['txt', 'csv'])
         genes = read_list(uploaded) if uploaded else []
@@ -146,6 +153,9 @@ def render_enrichment_input():
         text = st.text_area("Enter genes (one per line)", height=200)
         genes = [g.strip() for g in text.splitlines() if g.strip()]
 
+    if origin['kind'] == 'targets':
+        origin['mirnas'] = list(st.session_state.get('enrichment_mirnas') or [])
+    st.session_state.enrichment_origin = {**origin, 'selection': st.session_state.mirna_selection}
     st.session_state.enrichment_genes = genes
     if genes:
         st.success(f"{len(genes):,} genes selected")
@@ -165,6 +175,7 @@ def render_enrichment_input():
         uploaded = st.file_uploader("Upload background gene list", type=['txt', 'csv'], key='bg_upload')
         background = read_list(uploaded) if uploaded else None
     st.session_state.enrichment_background = background
+    st.session_state.enrichment_origin['targetscan_background'] = table is not None
 
 
 def render_run_enrichment():
@@ -233,6 +244,14 @@ def render_run_enrichment():
 
             if result['status'] == 'success':
                 st.session_state.enrichment_results = result
+                origin = dict(st.session_state.get('enrichment_origin') or {'kind': 'list'})
+                methods_log.record('enrichment', {
+                    'input': origin, 'genes': len(genes), 'organism': organism, 'sources': sources,
+                    'threshold': pvalue_cutoff, 'recognised': result['recognised'],
+                    'background': len(background) if background else None,
+                    'targetscan_background': origin.get('targetscan_background', False),
+                    'data_version': result.get('data_version'),
+                }, ['gprofiler-official'], after=[origin['step']] if 'step' in origin else [])
                 st.success(f"Enrichment analysis complete! g:Profiler recognised "
                            f"{result['recognised']:,} of {len(genes):,} genes.")
 

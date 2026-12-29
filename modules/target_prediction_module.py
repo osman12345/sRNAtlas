@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+from modules import methods_log
 from modules.mirna_lookup import choose_significant, sequences_of, targetscan_table
 from srnatlas.core import targets
 from srnatlas.core.mirnas import species_code
@@ -55,6 +56,7 @@ def render_target_input():
     source = st.radio("miRNA Source", options=["From DE Results", "Upload miRNA List", "Manual Entry"])
 
     mirnas = {}
+    st.session_state.mirna_selection = None
     if source == "From DE Results":
         if st.session_state.get('de_results') is None:
             st.warning("No DE results available. Run DE analysis first.")
@@ -76,6 +78,7 @@ def render_target_input():
             placeholder=">hsa-miR-210-3p\nCUGUGCGUGUGACAGCGGCUGA"))
 
     st.session_state.target_mirna_seqs = mirnas
+    st.session_state.target_selection = st.session_state.mirna_selection
     if mirnas:
         st.success(f"{len(mirnas)} miRNAs with sequences")
         with st.expander("View miRNAs"):
@@ -113,7 +116,9 @@ def render_target_prediction():
             help="TargetScan's predicted repression. More negative is stronger. "
                  "TargetScan recommends no single cutoff.")
         if st.button("🔮 Predict Targets", type="primary", width="stretch"):
-            store_results(targets.targetscan_targets(mirnas, table, max_score), mirnas, code)
+            store_results(targets.targetscan_targets(mirnas, table, max_score), mirnas, code, {
+                'method': 'targetscan', 'label': targets.TARGETSCAN[code].label,
+                'score': targets.TARGETSCAN[code].score, 'max_score': max_score})
             covered = set(table['seed'].unique())
             without = [n for n, s in mirnas.items() if targets.seed_of(s) not in covered]
             if without:
@@ -148,13 +153,20 @@ def render_target_prediction():
             except (RuntimeError, OSError, targets.subprocess.TimeoutExpired) as error:
                 st.error(str(error))
                 return
-        store_results(found, mirnas, None)
+        settings = {'method': 'seed', 'sequences': len(utrs)}
+        if method == MIRANDA:
+            settings.update(method='miranda', min_score=min_score, max_energy=max_energy, strict=strict)
+        store_results(found, mirnas, None, settings, {'miRanda': version} if method == MIRANDA else None)
 
 
-def store_results(found: pd.DataFrame, mirnas: dict, targetscan_code) -> None:
+def store_results(found: pd.DataFrame, mirnas: dict, targetscan_code, settings: dict, versions=None) -> None:
     """Keep the targets, and the TargetScan species they come from, for the next pages"""
     st.session_state.target_results = found
     st.session_state.target_results_species = targetscan_code
+    selection = st.session_state.get('target_selection')
+    methods_log.record('targets', {
+        **settings, 'mirnas': len(mirnas), 'targets': int(found['Target'].nunique()), 'selection': selection,
+    }, ['pandas'], after=['de'] if selection else [], versions=versions)
     if found.empty:
         st.warning("No targets found with these settings.")
     else:

@@ -284,3 +284,102 @@ def test_from_mirnas_to_target_genes(monkeypatch):
         app = page("enrichment_module", "render_enrichment_page", **state, **extra)
         assert app.session_state["enrichment_genes"] == ["E1", "E3"]
         assert app.session_state["enrichment_background"] == ["E1", "E2", "E3", "E4"]
+
+
+def test_import_from_public_repository(tmp_path, monkeypatch):
+    from config import config
+    from srnatlas.core import public_data
+
+    def files(run):
+        return [{"run": run, "url": "", "bytes": 100, "md5": "", "reads": 10}]
+
+    table = pd.DataFrame({
+        "sample": list("abcd") + ["mrna"], "title": list("abcd") + ["mrna"], "experiment": [f"X{i}" for i in range(5)],
+        "organism": "Homo sapiens", "strategy": ["miRNA-Seq"] * 4 + ["RNA-Seq"], "paired": False,
+        "platform": "ILLUMINA", "reads": 10, "read_length": 36, "files": [files(f"R{i}") for i in range(5)],
+        "attributes": [{"treatment": t, "sex": s} for t, s in (("untreated", "f"),) * 2 + (("drug +", "m"),) * 2] + [None],
+        "study": "PRJNA1", "study_title": "Study", "bytes": 100})
+    monkeypatch.setattr(config.paths, "output_dir", tmp_path)
+    monkeypatch.setattr(public_data, "find_samples", lambda text: table)
+
+    def fake(url_files, sample, directory, reads, received):
+        path = public_data.sample_directory(directory, url_files, reads) / f"{sample}.fastq.gz"
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(b"x")
+        received(100)
+        return path
+
+    monkeypatch.setattr(public_data, "download_sample", fake)
+    app = page("project_module", "render_data_upload", sample_metadata=pd.DataFrame({"sample": ["old"]}))
+    app.text_input(key="public_accession").set_value("GSE1")
+    app = click(app, "Find samples")
+    app = click(app, "Import samples")
+    # The study says which libraries are small RNA, so the mRNA library is not selected.
+    assert app.session_state["project_fastq_names"] == [f"{s}.fastq.gz" for s in "abcd"]
+    assert app.session_state["sample_metadata"].to_dict("list") == {
+        "sample": list("abcd"), "condition": ["untreated"] * 2 + ["drug"] * 2}
+    assert app.session_state["organism"] == "Homo sapiens"
+    assert any("4 files loaded" in s.value for s in app.success)
+    source = next(s for s in app.selectbox if s.label == "Conditions from")
+    app = click(run(source.set_value("No conditions")), "Import samples")
+    assert app.session_state["sample_metadata"] is None
+    app = click(app, "Clear Project Files")
+    assert not list((tmp_path / "imports").iterdir())
+
+
+def report_of(app):
+    """The HTML report made from the state of a page"""
+    from modules.reports_module import generate_html_report
+    from srnatlas.core.methods import write_methods
+
+    keys = ("methods_log", "de_results", "alignment_results", "count_matrix")
+    state = {k: app.session_state[k] for k in keys if k in app.session_state}
+    return generate_html_report({**state, "methods": write_methods(state["methods_log"])})
+
+
+def test_report_describes_the_analysis_that_was_run():
+    app = click(page("de_module", "render_de_page"), "Load demo counts")
+    app = click(app, "Run ")
+    log = app.session_state["methods_log"]
+    assert [r["step"] for r in log["de"]["history"]] == ["counting"]
+    html = report_of(app)
+    assert "GSE47602" in html and "PyDESeq2" in html and "~ " in html
+    assert "Bowtie" not in html and "Cutadapt" not in html  # not run here
+    state = {k: app.session_state[k] for k in ("methods_log", "de_results", "count_matrix")}
+    reports = page("reports_module", "render_reports_page", **state)
+    assert any("Differential expression." in m.value for m in reports.markdown)
+    click(reports, "Generate Report")
+    page("settings_module", "render_settings_page", **state)
+
+
+def test_results_without_recorded_settings_give_a_note(experiment):
+    app = page("reports_module", "render_reports_page", count_matrix=experiment[0])
+    assert any("No settings were recorded for counting" in w.value for w in app.warning)
+
+
+def test_project_keeps_the_methods():
+    import json
+
+    from modules.project_module import SAVEABLE_KEYS, deserialize_value, serialize_value
+
+    log = {"data": {"record": {"step": "data", "settings": {"a": None, "b": [{"min_cpm": 1.0}], "type": "x"},
+                               "versions": {}, "finished": "1"}, "history": []}}
+    assert "methods_log" in SAVEABLE_KEYS
+    assert deserialize_value(json.loads(json.dumps(serialize_value(log)))) == log
+
+
+@needs_tools
+def test_alignment_is_repeated_for_new_reads_and_recorded(tmp_path, library):
+    index, fastqs = library
+    app = align(alignment_page(index, fastqs), tmp_path)
+    bam = Path(app.session_state["alignment_bam_files"][0])
+    first = bam.stat().st_mtime_ns
+    assert app.session_state["methods_log"]["alignment"]["record"]["settings"]["commands"]
+    again = tmp_path / "again"
+    again.mkdir()
+    moved = [shutil.copy(f, again) for f in fastqs]  # the same names, trimmed again
+    app.session_state["trim_output_files"] = moved
+    app = click(run(app), "Start Alignment")
+    assert bam.stat().st_mtime_ns != first
+    html = report_of(app)
+    assert "Bowtie" in html and "bowtie " in html and str(tmp_path) not in html

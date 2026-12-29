@@ -17,6 +17,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from config import config
+from modules import methods_log
 from modules.demo_module import demo_reads_loaded
 from srnatlas.core import demo
 from srnatlas.core.trimming import batch_trim_files, check_cutadapt_installed
@@ -686,6 +687,15 @@ def render_trimming_settings():
         st.session_state.trim_output_dir = output_dir
 
         if len(output_files) > 0:
+            done = stats_df[stats_df['status'] == 'success']
+            methods_log.record('trimming', {
+                'kit': preset + ("" if adapter_3 == default_3 or preset == "Custom" else ", adapter changed"),
+                'adapter_3': adapter_3, 'adapter_5': adapter_5, 'error_rate': error_rate,
+                'quality_cutoff': quality_cutoff, 'min_length': min_length, 'max_length': max_length,
+                'trim_n': trim_n, 'discard_untrimmed': discard_untrimmed, 'files': len(done),
+                'reads_in': int(done['total_reads'].sum()), 'reads_out': int(done['reads_written'].sum()),
+                'commands': done['command'].iloc[0].split('\n') if len(done) else [],
+            }, ['cutadapt'], after=['data'] if use_project else [])
             st.success(f"Successfully trimmed {len(output_files)} files!")
             st.info("Go to the Results tab to view statistics and download files.")
         else:

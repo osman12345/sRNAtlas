@@ -17,6 +17,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from config import config
+from modules import methods_log
 from modules.counting_module import set_count_matrix
 from srnatlas.core.post_align_qc import analyze_bam_basic
 from utils.plotting import (
@@ -584,6 +585,7 @@ def run_comprehensive_qc(files, file_names, files_are_paths=False):
         'contamination': contamination_results
     }
     st.session_state.fastq_qc_done = True
+    methods_log.record('qc', {'files': len(files), 'reads': 100_000, 'contamination_reads': 50_000})
 
     st.success(f"✅ Analyzed {len(files)} files!")
     st.rerun()
@@ -1052,6 +1054,7 @@ def render_qc_upload():
                         'all_lengths': all_lengths
                     }
                     st.session_state.fastq_qc_done = True
+                    methods_log.record('qc', {'files': len(saved_files), 'reads': 100_000})
 
                     st.success(f"✅ Analyzed {len(saved_files)} files!")
                     st.rerun()

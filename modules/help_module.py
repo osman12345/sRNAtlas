@@ -251,7 +251,7 @@ def render_module_reference():
 
         **Tabs:**
         - **Project Settings**: Name, organism, metadata
-        - **Data Upload**: Upload FASTQ files
+        - **Data Upload**: Upload FASTQ files, or import published reads by accession (GEO, SRA, ENA, DDBJ, ArrayExpress)
         - **Save/Load**: Save and restore projects
 
         **Session State Variables:**
@@ -662,7 +662,7 @@ def render_module_reference():
         - Alignment statistics
         - DE analysis results
         - Enrichment findings
-        - Methods section (for publications)
+        - Methods: every analysis that was run, with its settings, commands, software versions and references
 
         **Figure Export:**
         - PNG: High-resolution images
@@ -703,8 +703,8 @@ def render_module_reference():
         - Generate methods text for publications
         - Reset to defaults
 
-        **Methods Text Generator:**
-        Automatically generates a methods paragraph describing your analysis parameters for inclusion in publications.
+        **Methods text:**
+        Describes the analyses that were run in this session, with the settings that were really used. It is also on the Reports page and in the report.
         """)
 
 

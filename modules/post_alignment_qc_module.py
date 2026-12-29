@@ -15,6 +15,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from config import config
+from modules import methods_log
 from srnatlas.core.post_align_qc import (
     analyze_bam_basic, analyze_rna_type_distribution, check_pysam_installed, get_flagstat,
 )
@@ -188,6 +189,7 @@ def run_post_alignment_qc():
     status.text("Analysis complete!")
 
     st.session_state.post_qc_results = all_results
+    methods_log.record('post_qc', {'files': len(all_results)}, ['samtools', 'pysam'])
     st.success(f"✅ Analyzed {len(all_results)} BAM files")
     st.rerun()
 

@@ -19,6 +19,9 @@ import sys
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from config import config
+from modules import methods_log
+from modules.public_data_module import render_public_import
+from srnatlas.core.methods import methods_markdown
 from utils.file_handlers import validate_safe_path, sanitize_filename
 
 
@@ -51,6 +54,9 @@ SAVEABLE_KEYS = [
 
     # Trimming
     'trim_stats',
+
+    # Settings of every analysis, for the Methods section
+    'methods_log',
 
     # Settings
     'analysis_settings',
@@ -375,6 +381,10 @@ Tool Version: {config.version}
                 settings = st.session_state.analysis_settings
                 zf.writestr('config/analysis_settings.json', json.dumps(settings, indent=2))
 
+            methods = methods_log.current_methods()
+            if methods.sections:
+                zf.writestr('methods.md', methods_markdown(methods))
+
             # Metadata
             if 'metadata' in st.session_state:
                 meta = st.session_state.metadata
@@ -424,7 +434,7 @@ def render_project_page():
 
     st.markdown("""
     Upload your data and manage analysis projects.
-    Start by uploading raw FASTQ files in the **Data Upload** tab.
+    Start by adding raw FASTQ files in the **Data Upload** tab.
     """)
 
     tab1, tab2, tab3, tab4, tab5 = st.tabs([
@@ -453,13 +463,11 @@ def render_project_page():
 
 def render_data_upload():
     """Render data upload section for raw FASTQ files"""
-    st.subheader("Upload Raw Data")
+    st.subheader("Raw Data")
 
     st.markdown("""
-    Upload your raw FASTQ files here. These files will be available for all subsequent
-    analysis steps (Quality Control, Trimming, Alignment, etc.).
-
-    **Supported formats:** `.fastq`, `.fq`, `.fastq.gz`, `.fq.gz`
+    Upload your own FASTQ files, or import published reads from a public repository. The files
+    will be available for all subsequent analysis steps (Quality Control, Trimming, Alignment, etc.).
     """)
 
     # Project name
@@ -473,9 +481,74 @@ def render_data_upload():
 
     st.divider()
 
-    # File uploader - accepts all types, filters manually
-    st.markdown("### Upload FASTQ Files")
+    upload_tab, public_tab = st.tabs(["📤 Upload FASTQ Files", "🌐 Import from Public Repository"])
+    with upload_tab:
+        render_fastq_uploader()
+    with public_tab:
+        render_public_import()
 
+    # Show currently loaded files
+    st.divider()
+    st.markdown("### Current Project Files")
+
+    project_files = st.session_state.get('project_fastq_files', [])
+    project_names = st.session_state.get('project_fastq_names', [])
+
+    if project_files:
+        st.success(f"📁 **{len(project_files)} files loaded**")
+
+        # Show file list
+        for i, (path, name) in enumerate(zip(project_files, project_names)):
+            col1, col2 = st.columns([4, 1])
+            with col1:
+                if isinstance(path, Path) and path.exists():
+                    size_mb = path.stat().st_size / (1024 * 1024)
+                    st.caption(f"📄 {name} ({size_mb:.2f} MB)")
+                else:
+                    st.caption(f"📄 {name}")
+
+        # Option to clear files
+        if st.button("🗑️ Clear Project Files", key="clear_files_btn"):
+            # Clean up temp directory
+            temp_dir = st.session_state.get('project_fastq_dir')
+            if temp_dir and Path(temp_dir).exists():
+                import shutil
+                shutil.rmtree(temp_dir, ignore_errors=True)
+
+            st.session_state.project_fastq_files = []
+            st.session_state.project_fastq_names = []
+            st.session_state.project_fastq_dir = None
+            methods_log.forget('data')
+            st.success("Project files cleared")
+            st.rerun()
+
+        # Quick actions
+        st.divider()
+        st.markdown("### Quick Actions")
+
+        col1, col2, col3 = st.columns(3)
+
+        with col1:
+            if st.button("📊 Run QC", width="stretch", key="quick_qc_btn"):
+                st.info("Go to **Quality Control** module to analyze these files")
+
+        with col2:
+            if st.button("✂️ Trim Adapters", width="stretch", key="quick_trim_btn"):
+                st.info("Go to **Trimming** module to remove adapters")
+
+        with col3:
+            if st.button("🔗 Align Reads", width="stretch", key="quick_align_btn"):
+                st.info("Go to **Alignment** module after trimming")
+
+    else:
+        st.info("No files loaded. Upload or import FASTQ files above to start your analysis.")
+
+
+def render_fastq_uploader():
+    """Upload FASTQ files from the user's computer"""
+    st.markdown("**Supported formats:** `.fastq`, `.fq`, `.fastq.gz`, `.fq.gz`")
+
+    # Accepts all types, filters manually
     uploaded_files = st.file_uploader(
         "Select FASTQ files",
         type=None,  # Accept all - filter manually for .fastq.gz support
@@ -545,65 +618,11 @@ def render_data_upload():
             st.session_state.project_fastq_files = saved_paths
             st.session_state.project_fastq_dir = temp_dir
             st.session_state.project_fastq_names = [f.name for f in uploaded_files]
+            methods_log.record('data', {'source': 'upload', 'samples': [f.name for f in uploaded_files]})
 
             st.success(f"✅ Added {len(saved_paths)} files to project!")
             st.info("Files are now available in **Quality Control**, **Trimming**, and other modules.")
             st.rerun()
-
-    # Show currently loaded files
-    st.divider()
-    st.markdown("### Current Project Files")
-
-    project_files = st.session_state.get('project_fastq_files', [])
-    project_names = st.session_state.get('project_fastq_names', [])
-
-    if project_files:
-        st.success(f"📁 **{len(project_files)} files loaded**")
-
-        # Show file list
-        for i, (path, name) in enumerate(zip(project_files, project_names)):
-            col1, col2 = st.columns([4, 1])
-            with col1:
-                if isinstance(path, Path) and path.exists():
-                    size_mb = path.stat().st_size / (1024 * 1024)
-                    st.caption(f"📄 {name} ({size_mb:.2f} MB)")
-                else:
-                    st.caption(f"📄 {name}")
-
-        # Option to clear files
-        if st.button("🗑️ Clear Project Files", key="clear_files_btn"):
-            # Clean up temp directory
-            temp_dir = st.session_state.get('project_fastq_dir')
-            if temp_dir and Path(temp_dir).exists():
-                import shutil
-                shutil.rmtree(temp_dir, ignore_errors=True)
-
-            st.session_state.project_fastq_files = []
-            st.session_state.project_fastq_names = []
-            st.session_state.project_fastq_dir = None
-            st.success("Project files cleared")
-            st.rerun()
-
-        # Quick actions
-        st.divider()
-        st.markdown("### Quick Actions")
-
-        col1, col2, col3 = st.columns(3)
-
-        with col1:
-            if st.button("📊 Run QC", width="stretch", key="quick_qc_btn"):
-                st.info("Go to **Quality Control** module to analyze these files")
-
-        with col2:
-            if st.button("✂️ Trim Adapters", width="stretch", key="quick_trim_btn"):
-                st.info("Go to **Trimming** module to remove adapters")
-
-        with col3:
-            if st.button("🔗 Align Reads", width="stretch", key="quick_align_btn"):
-                st.info("Go to **Alignment** module after trimming")
-
-    else:
-        st.info("No files loaded. Upload FASTQ files above to start your analysis.")
 
 
 def render_save_project():

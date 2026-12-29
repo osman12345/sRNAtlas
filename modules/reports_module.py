@@ -8,15 +8,17 @@ import numpy as np
 from pathlib import Path
 from typing import Dict, Optional
 from datetime import datetime
-import tempfile
-import base64
+from html import escape
 import io
+import json
 
 import sys
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from config import config
+from modules import methods_log
 from srnatlas.core.differential import significance_column
+from srnatlas.core.methods import methods_html
 
 
 # HTML Report Template
@@ -152,8 +154,8 @@ def generate_summary_section(session_state: dict) -> str:
     html = '<div class="section"><h2>📊 Analysis Summary</h2>'
 
     # Project info
-    project_name = session_state.get('project_name', 'Unnamed Project')
-    organism = session_state.get('organism', 'Unknown')
+    project_name = escape(session_state.get('project_name') or 'Unnamed Project')
+    organism = escape(session_state.get('organism') or 'Unknown')
 
     html += f'''
     <div class="metric-grid">
@@ -188,6 +190,38 @@ def generate_summary_section(session_state: dict) -> str:
     return html
 
 
+def html_table(rows: list) -> str:
+    """HTML table of dictionaries with the same keys"""
+    head = ''.join(f'<th>{escape(str(k))}</th>' for k in rows[0])
+    body = ''.join('<tr>' + ''.join(f'<td>{escape(str(v))}</td>' for v in row.values()) + '</tr>' for row in rows)
+    return f'<table><tr>{head}</tr>{body}</table>'
+
+
+def generate_qc_section(qc_results: Optional[dict], trim_stats: Optional[pd.DataFrame]) -> str:
+    """Read quality and trimming, one row per file"""
+    quality = [{
+        'File': name, 'Mean length': f"{r['mean_length']:.1f}", 'Mean quality': f"{r['mean_quality']:.1f}",
+        'GC (%)': f"{r['mean_gc']:.1f}",
+    } for name, r in ((qc_results or {}).get('analysis') or {}).items() if r.get('status') == 'success']
+    trimming = [] if trim_stats is None else [{
+        'File': r['sample'], 'Reads': f"{r['total_reads']:,.0f}", 'With adapter (%)': f"{r['adapter_rate']:.1f}",
+        'Kept': f"{r['reads_written']:,.0f}", 'Kept (%)': f"{r['pass_rate']:.1f}",
+    } for r in trim_stats.to_dict('records') if r['status'] == 'success']
+    if not quality and not trimming:
+        return ''
+    return ('<div class="section"><h2>Read quality and trimming</h2>'
+            + (html_table(quality) if quality else '') + (html_table(trimming) if trimming else '') + '</div>')
+
+
+def generate_alignment_section(alignment_results: Optional[dict]) -> str:
+    """Aligned reads, one row per sample"""
+    rows = [{
+        'Sample': name, 'Reads': f"{r['stats']['total_reads']:,}", 'Aligned': f"{r['stats']['aligned_reads']:,}",
+        'Aligned (%)': f"{r['stats']['alignment_rate']:.1f}",
+    } for name, r in (alignment_results or {}).items() if r.get('status') == 'success' and r.get('stats')]
+    return f'<div class="section"><h2>Alignment</h2>{html_table(rows)}</div>' if rows else ''
+
+
 def generate_de_section(de_results: dict) -> str:
     """Generate DE results section HTML"""
     if not de_results:
@@ -196,21 +230,22 @@ def generate_de_section(de_results: dict) -> str:
     html = '<div class="section"><h2>🔬 Differential Expression Results</h2>'
 
     results = de_results.get('results', {})
+    alpha = de_results.get('alpha', 0.05)
 
     for comp_name, res_df in results.items():
         padj_col = significance_column(res_df)
         lfc_col = 'log2FoldChange' if 'log2FoldChange' in res_df.columns else 'lfc'
 
-        n_sig = (res_df[padj_col] < 0.05).sum()
-        n_up = ((res_df[padj_col] < 0.05) & (res_df[lfc_col] > 0)).sum()
-        n_down = ((res_df[padj_col] < 0.05) & (res_df[lfc_col] < 0)).sum()
+        n_sig = (res_df[padj_col] < alpha).sum()
+        n_up = ((res_df[padj_col] < alpha) & (res_df[lfc_col] > 0)).sum()
+        n_down = ((res_df[padj_col] < alpha) & (res_df[lfc_col] < 0)).sum()
 
         html += f'''
-        <h3>{comp_name}</h3>
+        <h3>{escape(comp_name)}</h3>
         <div class="metric-grid">
             <div class="metric">
                 <div class="metric-value">{n_sig}</div>
-                <div class="metric-label">Significant (FDR < 0.05)</div>
+                <div class="metric-label">Significant (FDR &lt; {alpha:g})</div>
             </div>
             <div class="metric">
                 <div class="metric-value"><span class="badge badge-up">{n_up}</span></div>
@@ -225,7 +260,7 @@ def generate_de_section(de_results: dict) -> str:
 
         # Top genes table
         if n_sig > 0:
-            top_genes = res_df[res_df[padj_col] < 0.05].nsmallest(10, padj_col)
+            top_genes = res_df[res_df[padj_col] < alpha].nsmallest(10, padj_col)
 
             html += '<h4>Top 10 Significant Genes</h4><table>'
             html += '<tr><th>Gene</th><th>Log2FC</th><th>P-value</th><th>FDR</th></tr>'
@@ -234,7 +269,7 @@ def generate_de_section(de_results: dict) -> str:
                 pval = row.get('pvalue', row.get('pval', 'N/A'))
                 html += f'''
                 <tr>
-                    <td>{gene}</td>
+                    <td>{escape(str(gene))}</td>
                     <td>{row[lfc_col]:.3f}</td>
                     <td>{pval:.2e}</td>
                     <td>{row[padj_col]:.2e}</td>
@@ -264,7 +299,7 @@ def generate_enrichment_section(enrichment_results: dict) -> str:
         term_col = next((c for c in ['name', 'Description', 'term_name'] if c in df.columns), df.columns[0])
         pval_col = next((c for c in ['p_value', 'pvalue', 'p.adjust'] if c in df.columns), None)
 
-        html += f'<h3>{source}</h3>'
+        html += f'<h3>{escape(str(source))}</h3>'
         html += f'<p>Found {len(df)} enriched terms</p>'
 
         # Top terms table
@@ -276,7 +311,7 @@ def generate_enrichment_section(enrichment_results: dict) -> str:
         html += '<table><tr><th>Term</th><th>P-value</th></tr>'
         for _, row in top_terms.iterrows():
             pval = row[pval_col] if pval_col else 'N/A'
-            html += f'<tr><td>{row[term_col][:60]}...</td><td>{pval:.2e}</td></tr>'
+            html += f'<tr><td>{escape(str(row[term_col]))}</td><td>{pval if pval == "N/A" else format(pval, ".2e")}</td></tr>'
         html += '</table>'
 
     html += '</div>'
@@ -287,8 +322,11 @@ def generate_html_report(session_state: dict) -> str:
     """Generate complete HTML report"""
     content = ''
 
-    # Summary section
-    content += generate_summary_section(session_state)
+    if session_state.get('include_summary', True):
+        content += generate_summary_section(session_state)
+
+    content += generate_qc_section(session_state.get('qc_results'), session_state.get('trim_stats'))
+    content += generate_alignment_section(session_state.get('alignment_results'))
 
     # DE results
     if session_state.get('de_results'):
@@ -298,31 +336,12 @@ def generate_html_report(session_state: dict) -> str:
     if session_state.get('enrichment_results'):
         content += generate_enrichment_section(session_state['enrichment_results'])
 
-    # Methods section
-    content += '''
-    <div class="section">
-        <h2>📝 Methods</h2>
-        <p>This analysis was performed using the sRNAtlas, which implements
-        the following workflow:</p>
-        <ol>
-            <li><strong>Quality Control:</strong> Read quality assessment, size distribution analysis,
-            and rRNA contamination check.</li>
-            <li><strong>Alignment:</strong> Reads were aligned to the reference database using Bowtie
-            with parameters optimized for small RNAs.</li>
-            <li><strong>Counting:</strong> Read counts were extracted from BAM files and annotated
-            using RNAcentral database.</li>
-            <li><strong>Differential Expression:</strong> DESeq2 was used for normalization and
-            differential expression analysis. With several comparisons, the FDR is corrected across all of
-            them if that option was selected.</li>
-            <li><strong>Functional Enrichment:</strong> GO and KEGG pathway enrichment analysis
-            was performed using g:Profiler.</li>
-        </ol>
-    </div>
-    '''
+    if session_state.get('methods'):
+        content += f'<div class="section">{methods_html(session_state["methods"])}</div>'
 
     # Assemble report
     report = HTML_TEMPLATE.format(
-        title=f"sRNA-seq Analysis Report - {session_state.get('project_name', 'Analysis')}",
+        title=escape(f"sRNA-seq Analysis Report - {session_state.get('project_name') or 'Analysis'}"),
         date=datetime.now().strftime("%Y-%m-%d %H:%M"),
         version=config.version,
         content=content
@@ -335,10 +354,11 @@ def render_reports_page():
     """Render the reports page"""
     st.header("📋 Analysis Reports")
 
-    tab1, tab2, tab3, tab4 = st.tabs([
+    tab1, tab2, tab3, tab4, tab5 = st.tabs([
         "📄 Generate Report",
         "📥 Download Data",
         "📊 Export Figures",
+        "📝 Methods",
         "📋 Provenance"
     ])
 
@@ -352,6 +372,10 @@ def render_reports_page():
         render_export_figures()
 
     with tab4:
+        st.subheader("Methods")
+        methods_log.render_methods("report")
+
+    with tab5:
         render_provenance_tab()
 
 
@@ -366,13 +390,14 @@ def render_generate_report():
 
     with col1:
         include_summary = st.checkbox("Analysis Summary", value=True)
-        include_qc = st.checkbox("QC Results", value=True)
+        include_qc = st.checkbox("Read Quality and Trimming", value=True)
         include_alignment = st.checkbox("Alignment Statistics", value=True)
 
     with col2:
         include_de = st.checkbox("DE Analysis Results", value=True)
         include_enrichment = st.checkbox("Enrichment Results", value=True)
-        include_methods = st.checkbox("Methods Section", value=True)
+        include_methods = st.checkbox("Methods Section", value=True,
+                                      help="What was run, with all settings, software versions and references")
 
     # Report format
     report_format = st.radio(
@@ -387,6 +412,11 @@ def render_generate_report():
             report_data = {
                 'project_name': st.session_state.get('project_name'),
                 'organism': st.session_state.get('organism'),
+                'include_summary': include_summary,
+                'qc_results': st.session_state.get('qc_results') if include_qc else None,
+                'trim_stats': st.session_state.get('trim_stats') if include_qc else None,
+                'alignment_results': st.session_state.get('alignment_results') if include_alignment else None,
+                'methods': methods_log.current_methods() if include_methods else None,
                 'count_matrix': st.session_state.get('count_matrix'),
                 'annotated_counts': st.session_state.get('annotated_counts'),
                 'de_results': st.session_state.get('de_results') if include_de else None,
@@ -409,8 +439,6 @@ def render_generate_report():
                 )
 
             else:  # PDF
-                st.warning("PDF generation requires weasyprint. Install with: pip install weasyprint")
-
                 try:
                     from weasyprint import HTML
 
@@ -426,7 +454,8 @@ def render_generate_report():
                     )
 
                 except ImportError:
-                    # Fallback to HTML
+                    st.warning("PDF needs weasyprint: pip install weasyprint. "
+                               "You can also open the HTML report in a browser and print it to PDF.")
                     html_report = generate_html_report(report_data)
                     st.download_button(
                         "📥 Download HTML Report (PDF unavailable)",
@@ -548,66 +577,18 @@ def render_export_figures():
 
 
 def render_provenance_tab():
-    """Render the provenance tracking tab"""
-    from utils.provenance import render_provenance_ui, get_python_package_versions
-
+    """Everything that was recorded, for scripts and archives"""
     st.subheader("📋 Analysis Provenance")
-
-    st.markdown("""
-    Provenance tracking records all parameters, tool versions, and file checksums
-    for reproducibility. This information can be exported as YAML or JSON for
-    documentation and sharing.
-    """)
-
-    # Render the main provenance UI
-    render_provenance_ui()
-
-    # Additional system info
-    st.divider()
-    st.subheader("🔧 Environment Details")
-
-    col1, col2 = st.columns(2)
-
-    with col1:
-        st.markdown("**Python Packages:**")
-        versions = get_python_package_versions()
-        for pkg, version in versions.items():
-            status = "✅" if version != "NOT_INSTALLED" else "❌"
-            st.caption(f"{status} {pkg}: {version}")
-
-    with col2:
-        st.markdown("**Session Info:**")
-        st.caption(f"Project: {st.session_state.get('project_name', 'None')}")
-        st.caption(f"Organism: {st.session_state.get('organism', 'None')}")
-
-        # Count completed steps
-        tracker = st.session_state.get('provenance_tracker')
-        if tracker and tracker.record:
-            st.caption(f"Pipeline Steps: {len(tracker.record.steps)}")
-            st.caption(f"Status: {tracker.record.status}")
-        else:
-            st.caption("Pipeline Steps: 0")
-            st.caption("Status: Not started")
-
-    # Quick start provenance
-    st.divider()
-    if st.session_state.get('provenance_tracker') is None or \
-       (st.session_state.provenance_tracker.record is None):
-        if st.button("🚀 Start Provenance Tracking"):
-            from utils.provenance import ProvenanceTracker
-            tracker = st.session_state.get('provenance_tracker')
-            if tracker is None:
-                tracker = ProvenanceTracker("sRNAtlas", config.version)
-                st.session_state.provenance_tracker = tracker
-
-            run_id = tracker.start_run(
-                parameters={
-                    'organism': st.session_state.get('organism'),
-                    'project_name': st.session_state.get('project_name')
-                },
-                metadata={
-                    'user_notes': 'Started from Reports module'
-                }
-            )
-            st.success(f"Started provenance tracking with ID: {run_id}")
-            st.rerun()
+    log = st.session_state.get('methods_log') or {}
+    if not log:
+        st.info("No analysis has been run yet. Settings and versions are recorded as you run analyses.")
+        return
+    st.markdown("Settings, software versions and times of every analysis, and of the steps it was based on.")
+    st.download_button("📥 Download provenance (JSON)", json.dumps(log, indent=2, default=str),
+                       "provenance.json", "application/json")
+    for step, entry in log.items():
+        record = entry['record']
+        with st.expander(f"{step}, {record['finished'][:16].replace('T', ' ')}"):
+            st.json(record)
+            if entry['history']:
+                st.caption("Based on: " + ", ".join(r['step'] for r in entry['history']))

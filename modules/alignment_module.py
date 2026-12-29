@@ -14,10 +14,12 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from config import config
 from utils.error_handling import ErrorClassifier, format_error_for_streamlit
 from utils.file_handlers import validate_safe_path
+from modules import methods_log
 from modules.demo_module import demo_reads_loaded
 from srnatlas.core import demo
 from srnatlas.core import alignment as core_alignment
 from srnatlas.core.composition import align_by_priority
+from srnatlas.core.methods import logged_commands
 from srnatlas.core.reference_sets import ReferenceSet, list_reference_sets, load_reference_set
 from srnatlas.core.alignment import (
     check_bowtie_installed, check_samtools_installed, prepare_reference, sample_name_from_fastq,
@@ -82,6 +84,43 @@ def alignment_signature(index_prefix: str, settings) -> Dict:
             'mismatches', 'max_alignments', 'suppress_multi', 'report_all',
             'best_mode', 'strata', 'forward_only')},
     }
+
+
+def reads_identity(fastq: Path, uploaded: bool) -> str:
+    """Tells whether a finished sample was made from these reads"""
+    # Uploads are saved to a new directory on every run.
+    return f"{Path(fastq).name}, {Path(fastq).stat().st_size} bytes" if uploaded else str(fastq)
+
+
+def record_alignment(results: Dict, reference_set, input_source: str) -> None:
+    """Keep the settings for the Methods section"""
+    done = [r for r in results.values() if r.get('status') == 'success']
+    if not done:
+        return
+    # align_to_set leaves these options at the defaults of the package
+    settings = config.alignment
+    first = done[0]
+    methods_log.record('alignment', {
+        'reference_set': reference_set.info if reference_set else None,
+        'reference': reference_name(st.session_state.reference_index),
+        'mismatches': config.alignment.mismatches, 'max_alignments': config.alignment.max_alignments,
+        'suppress_multi': 0 if reference_set else settings.suppress_multi,
+        'report_all': False if reference_set else settings.report_all,
+        'best_mode': True if reference_set else settings.best_mode,
+        'strata': True if reference_set else settings.strata,
+        'forward_only': True if reference_set else settings.forward_only,
+        'samples': len(done), 'reads_in': sum(r['stats']['total_reads'] for r in done),
+        'reads_aligned': sum(r['stats']['aligned_reads'] for r in done),
+        'commands': logged_commands(Path(first['bam_file']).with_name(f"{first['sample']}_alignment.log")),
+    }, ['bowtie', 'samtools'], after={'trimming': ['trimming'], 'project': ['data']}.get(input_source, []))
+
+
+def reference_name(index_prefix: str) -> str:
+    """Name of a reference that is not a reference set"""
+    chosen = st.session_state.get('selected_reference') or {}
+    if chosen.get('path') and str(Path(chosen['path']).with_suffix('')) == str(index_prefix):
+        return f"{chosen['name']} ({chosen['source']}, {chosen['sequences']:,} sequences)"
+    return f"the reference '{Path(index_prefix).name}'"
 
 
 def successful_bams(results: Dict) -> list:
@@ -573,7 +612,8 @@ def render_run_alignment():
 
                 # ── Skip already-completed samples (resume) ──
                 existing = results.get(sample_name)
-                if existing and existing.get('status') == 'success':
+                reads = reads_identity(fastq, input_source == 'upload')
+                if existing and existing.get('status') == 'success' and existing.get('reads') == reads:
                     bam_path = existing.get('bam_file')
                     if bam_path and Path(bam_path).exists():
                         skipped += 1
@@ -593,7 +633,7 @@ def render_run_alignment():
                             Path(st.session_state.reference_index),
                             output_path
                         )
-                    results[result['sample']] = result
+                    results[result['sample']] = {**result, 'reads': reads}
                 except Exception as e:
                     results[sample_name] = {
                         'sample': sample_name,
@@ -615,6 +655,8 @@ def render_run_alignment():
             st.session_state.alignment_results = results
             st.session_state.alignment_bam_files = successful_bams(results)
             st.session_state.alignment_output_dir = str(output_path)
+
+            record_alignment(results, reference_set, input_source)
 
             # Show summary
             n_success = sum(1 for r in results.values() if r.get('status') == 'success')

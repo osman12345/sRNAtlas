@@ -221,7 +221,7 @@ Open your browser to `http://localhost:8501`
 
 1. Click **Project** in the sidebar
 2. Enter project name and select organism
-3. Upload your FASTQ files
+3. Upload your FASTQ files, or import a published study by its accession (GEO, SRA, ENA, DDBJ, ArrayExpress)
 
 ### 3. Run the Pipeline
 

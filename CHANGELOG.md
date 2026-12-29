@@ -14,7 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Versioned reference sets for human, mouse and zebrafish (miRBase 23.1), `srnatlas reference`
 - Reads are assigned to miRNA or another RNA type, with a table of RNA types per sample
 - Demo: human MCF-7 cells in hypoxia (GSE47602), with a comparison against Camps et al. 2014. *Load demo* in the app, `srnatlas demo` on the command line
+- Project page: import raw reads from GEO, SRA, ENA, DDBJ and ArrayExpress by accession. Conditions are detected from the study metadata or the sample names
 - Counting page: miRNAs are counted from hairpin alignments, isomiRs included
+- Methods in the report, on the Reports page and in the project ZIP: every analysis that was run, with the settings used, commands, reference sources, software versions and literature references
+- Report: tables of read quality, trimming and alignment
 
 ### Changed
 - The alignment, post-alignment QC, counting and DE pages use the `srnatlas` package
@@ -33,6 +36,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - RNAcentral download: its species and RNA type filters had no effect, so it returned unrelated sequences
 
 ### Fixed
+- Report: the methods text was fixed and listed steps that were not run; the boxes for summary, QC, alignment and methods had no effect; DE results always used an FDR of 0.05
+- Settings page: the methods text used the values on that page instead of the settings of the analysis
+- Provenance tab: nothing was ever recorded
+- Alignment page: after trimming again with other settings, the earlier alignments were kept
+- The app showed "BETA" instead of its version
 - Quality trimming ran before adapter removal and could leave one or two adapter bases on a read
 - Trimming page: adapter error rate, *Trim N bases* and *Discard reads without adapter* had no effect
 - GO/Pathway page: miRNA names were sent as genes, which always gave "No significant enrichment"; the P-value cutoff had no effect

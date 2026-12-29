@@ -10,14 +10,14 @@ import io
 import itertools
 import os
 import tempfile
-import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, Dict, Iterable, Optional
 
 import numpy as np
 import pandas as pd
-import requests
+
+from .public_data import fetch_part as _fetch
 
 DATA = Path(__file__).parent.parent / "data" / "demo"
 ADAPTER = "ATCTCGTATGCCGTCTTCTGCTTG"  # Illumina small RNA v1.5
@@ -51,30 +51,6 @@ def demo_counts() -> pd.DataFrame:
 
 def is_demo(samples: Iterable) -> bool:
     return {str(s) for s in samples} == set(RUNS)
-
-
-def _fetch(url: str, start: int, end: int, attempts: int = 4) -> bytes:
-    """Bytes start..end of a file. A stalled transfer is started again."""
-    for attempt in range(1, attempts + 1):
-        began, content = time.monotonic(), bytearray()
-        try:
-            with requests.get(url, headers={"Range": f"bytes={start}-{end}"},
-                              stream=True, timeout=(20, 30)) as response:
-                response.raise_for_status()
-                if response.status_code != 206:
-                    raise OSError("the server does not send parts of files")
-                for block in response.iter_content(1 << 16):
-                    content += block
-                    if time.monotonic() - began > 60 * attempt:
-                        raise OSError("the transfer is too slow")
-            if len(content) != end - start + 1:
-                raise OSError("the transfer was cut off")
-            return bytes(content)
-        except (requests.RequestException, OSError) as error:
-            if attempt == attempts:
-                raise RuntimeError(f"Download failed: {url} ({error})") from error
-            time.sleep(attempt)
-    raise AssertionError
 
 
 def _first_reads(compressed: bytes) -> bytes:

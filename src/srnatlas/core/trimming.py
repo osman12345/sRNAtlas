@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import List, Dict, Optional, Tuple, Callable
 import pandas as pd
 
+from .methods import short_command
+
 logger = logging.getLogger(__name__)
 
 
@@ -194,6 +196,7 @@ def run_cutadapt(
 
     # Add input file
     cmd.append(str(input_file))
+    commands = [cmd]
 
     try:
         # Verify input file exists and has content
@@ -234,8 +237,10 @@ def run_cutadapt(
                 clip_cmd += ['-u', str(clip_5p)]
             if clip_3p:
                 clip_cmd += ['-u', str(-clip_3p)]
+            clip_cmd.append(str(adapter_trimmed))
+            commands.append(clip_cmd)
             clipped = subprocess.run(
-                clip_cmd + [str(adapter_trimmed)], capture_output=True, text=True, errors='replace', timeout=3600
+                clip_cmd, capture_output=True, text=True, errors='replace', timeout=3600
             )
             adapter_trimmed.unlink(missing_ok=True)
             if clipped.returncode != 0:
@@ -261,6 +266,7 @@ def run_cutadapt(
             stats['input_file_size'] = file_size
             stats['debug_cmd'] = ' '.join(cmd)
 
+        stats['command'] = '\n'.join(short_command(c) for c in commands)
         stats['status'] = 'success'
         stats['output_file'] = str(output_file)
 

@@ -27,13 +27,16 @@ def sequences_of(names) -> Dict[str, str]:
 def choose_significant() -> List[str]:
     """Let the user pick a comparison and thresholds. Returns the RNAs, most significant first"""
     results = st.session_state.de_results['results']
-    table = results[st.selectbox("Select Comparison", options=list(results))]
+    comparison = st.selectbox("Select Comparison", options=list(results))
+    table = results[comparison]
     col1, col2 = st.columns(2)
     with col1:
         max_fdr = st.slider("FDR Threshold", 0.01, 0.20, 0.05, 0.01)
         min_lfc = st.slider("LFC Threshold", 0.0, 2.0, 0.585, 0.1)
     with col2:
         direction = st.selectbox("Direction", options=["Both", "Up-regulated", "Down-regulated"])
+    st.session_state.mirna_selection = {
+        'comparison': comparison, 'max_fdr': max_fdr, 'min_lfc': min_lfc, 'direction': direction}
     fdr = significance_column(table)
     change = table['log2FoldChange' if 'log2FoldChange' in table.columns else 'lfc']
     keep = {"Both": change.abs(), "Up-regulated": change, "Down-regulated": -change}[direction] > min_lfc
