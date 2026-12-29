@@ -17,6 +17,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from config import config
+from modules import methods_log
 
 # ============================================================================
 # PRESET DEFINITIONS
@@ -770,13 +771,9 @@ def render_import_export_tab():
 
     # Quick export for publications
     st.divider()
-    st.markdown("### 📋 Copy Settings for Publication")
-    st.markdown("Copy this text to include in your methods section:")
-
-    methods_text = generate_methods_text()
-    st.code(methods_text, language=None)
-
-    st.button("📋 Copy to Clipboard", disabled=True, help="Use Ctrl+C to copy from the box above")
+    st.markdown("### 📋 Methods for Publication")
+    st.markdown("The text describes the settings each analysis was really run with, not the values on this page.")
+    methods_log.render_methods("settings")
 
 
 def get_all_settings() -> Dict[str, Any]:
@@ -852,18 +849,3 @@ def apply_imported_settings(settings: Dict[str, Any]):
                 setattr(config.enrichment, key, value)
 
     st.session_state['current_preset'] = None
-
-
-def generate_methods_text() -> str:
-    """Generate methods section text for publications"""
-    preset = st.session_state.get('current_preset', None)
-    preset_text = f" using the '{PRESETS[preset]['name']}' preset" if preset else ""
-
-    return f"""Small RNA-seq analysis was performed using sRNAtlas {config.version}{preset_text}.
-Reads were aligned to the reference using Bowtie (v1.x) with {config.alignment.mismatches} mismatch(es) allowed (-v {config.alignment.mismatches}),
-reporting up to {config.alignment.max_alignments} alignments per read (-k {config.alignment.max_alignments}){', with --best --strata flags' if config.alignment.best_mode and config.alignment.strata else ''}.
-Reads between {config.alignment.min_length}-{config.alignment.max_length} nucleotides were retained.
-Differential expression analysis was performed using pyDESeq2 with median ratio normalization.
-Genes with CPM < {config.deseq.min_cpm} in fewer than {config.deseq.min_samples} samples were filtered.
-Significance was defined as adjusted p-value < {config.deseq.padj_threshold} and |log2FC| > {config.deseq.lfc_threshold}.
-GO enrichment analysis was performed using g:Profiler with FDR < {config.enrichment.enrichment_padj}."""

@@ -312,7 +312,7 @@ class Config:
         # App settings
         self.app_name = "sRNAtlas"
         self.app_tagline = "Comprehensive Small RNA-seq Analysis Platform"
-        self.version = "BETA"
+        self.version = (BASE_DIR / "VERSION").read_text().strip()
         self.debug = os.getenv("DEBUG", "false").lower() == "true"
 
         # Job settings

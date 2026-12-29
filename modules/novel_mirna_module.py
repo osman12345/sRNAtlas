@@ -10,6 +10,8 @@ from typing import Dict, List, Tuple, Optional
 import subprocess
 import tempfile
 
+from modules import methods_log
+
 try:
     import pysam
     PYSAM_AVAILABLE = True
@@ -237,6 +239,11 @@ def render_analysis_tab():
             with st.spinner("Analyzing reads for novel miRNAs..."):
                 results = run_novel_discovery(input_files)
                 st.session_state.novel_results = results
+                methods_log.record('novel', {
+                    'files': len(input_files), 'min_length': st.session_state.get('novel_min_len', 20),
+                    'max_length': st.session_state.get('novel_max_len', 24),
+                    'min_reads': st.session_state.get('novel_min_reads', 100),
+                    'prefer_u': st.session_state.get('novel_prefer_u', True)})
                 st.success("✅ Analysis complete!")
                 st.rerun()
 

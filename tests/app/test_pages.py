@@ -325,3 +325,61 @@ def test_import_from_public_repository(tmp_path, monkeypatch):
     assert app.session_state["sample_metadata"] is None
     app = click(app, "Clear Project Files")
     assert not list((tmp_path / "imports").iterdir())
+
+
+def report_of(app):
+    """The HTML report made from the state of a page"""
+    from modules.reports_module import generate_html_report
+    from srnatlas.core.methods import write_methods
+
+    keys = ("methods_log", "de_results", "alignment_results", "count_matrix")
+    state = {k: app.session_state[k] for k in keys if k in app.session_state}
+    return generate_html_report({**state, "methods": write_methods(state["methods_log"])})
+
+
+def test_report_describes_the_analysis_that_was_run():
+    app = click(page("de_module", "render_de_page"), "Load demo counts")
+    app = click(app, "Run ")
+    log = app.session_state["methods_log"]
+    assert [r["step"] for r in log["de"]["history"]] == ["counting"]
+    html = report_of(app)
+    assert "GSE47602" in html and "PyDESeq2" in html and "~ " in html
+    assert "Bowtie" not in html and "Cutadapt" not in html  # not run here
+    state = {k: app.session_state[k] for k in ("methods_log", "de_results", "count_matrix")}
+    reports = page("reports_module", "render_reports_page", **state)
+    assert any("Differential expression." in m.value for m in reports.markdown)
+    click(reports, "Generate Report")
+    page("settings_module", "render_settings_page", **state)
+
+
+def test_results_without_recorded_settings_give_a_note(experiment):
+    app = page("reports_module", "render_reports_page", count_matrix=experiment[0])
+    assert any("No settings were recorded for counting" in w.value for w in app.warning)
+
+
+def test_project_keeps_the_methods():
+    import json
+
+    from modules.project_module import SAVEABLE_KEYS, deserialize_value, serialize_value
+
+    log = {"data": {"record": {"step": "data", "settings": {"a": None, "b": [{"min_cpm": 1.0}], "type": "x"},
+                               "versions": {}, "finished": "1"}, "history": []}}
+    assert "methods_log" in SAVEABLE_KEYS
+    assert deserialize_value(json.loads(json.dumps(serialize_value(log)))) == log
+
+
+@needs_tools
+def test_alignment_is_repeated_for_new_reads_and_recorded(tmp_path, library):
+    index, fastqs = library
+    app = align(alignment_page(index, fastqs), tmp_path)
+    bam = Path(app.session_state["alignment_bam_files"][0])
+    first = bam.stat().st_mtime_ns
+    assert app.session_state["methods_log"]["alignment"]["record"]["settings"]["commands"]
+    again = tmp_path / "again"
+    again.mkdir()
+    moved = [shutil.copy(f, again) for f in fastqs]  # the same names, trimmed again
+    app.session_state["trim_output_files"] = moved
+    app = click(run(app), "Start Alignment")
+    assert bam.stat().st_mtime_ns != first
+    html = report_of(app)
+    assert "Bowtie" in html and "bowtie " in html and str(tmp_path) not in html

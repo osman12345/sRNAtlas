@@ -213,6 +213,8 @@ Pipeline automation: Configure full pipeline, process multiple samples.
 ### Reports Module
 Generate reports: HTML summaries, figure export, ZIP archives.
 
+The **Methods** tab and the report describe every analysis you ran: settings, commands, reference sources, software versions and literature references. The text is written from the settings that were used, so it stays correct when you change a setting afterwards. A note appears when a result is based on an earlier run of a step, or when its settings were not recorded.
+
 **Provenance Tracking Tab:**
 - Records all pipeline parameters and tool versions
 - Tracks file checksums (MD5) for reproducibility
@@ -322,7 +324,7 @@ Please also give the version you used, shown at the bottom of the sidebar.
 - **Primary**: Only the best alignment per read
 
 ### Q: How do I export my analysis for reproducibility?
-**A:** Go to Reports → Provenance tab → Download as YAML or JSON. This includes all parameters, tool versions, and file checksums.
+**A:** Go to Reports → Provenance tab → Download provenance (JSON). It holds the settings, software versions and times of every analysis. The Methods tab has the same as text.
 
 ### Q: miRanda is not installed. How do I add it?
 **A:** Install via Conda: `conda install -c bioconda miranda`. The tool will auto-detect miRanda when available.

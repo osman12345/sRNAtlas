@@ -11,6 +11,7 @@ import pandas as pd
 import streamlit as st
 
 from config import config
+from modules import methods_log
 from srnatlas.core import public_data
 from srnatlas.core.conditions import NAMES, describes_experiment, suggest_conditions
 
@@ -155,6 +156,10 @@ def import_samples(chosen: pd.DataFrame, reads, needed: int) -> None:
         chosen[['sample', 'condition']].reset_index(drop=True) if chosen['condition'].all() else None)
     organisms = chosen['organism'].unique()
     st.session_state.organism = organisms[0] if len(organisms) == 1 else None
+    methods_log.record('data', {
+        'source': 'repository', 'studies': list(dict.fromkeys(chosen['study'])), 'organism': ", ".join(organisms),
+        'reads_per_sample': reads, 'paired': bool(chosen['paired'].any()),
+        'samples': {row.sample: " + ".join(f['run'] for f in row.files) for row in chosen.itertuples()}})
 
 
 def render_public_import() -> None:

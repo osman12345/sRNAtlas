@@ -110,6 +110,7 @@ def run_gprofiler_enrichment(
 
         failed = set(gp.meta["genes_metadata"]["failed"])
         recognised = len(set(genes) - failed)
+        data_version = gp.meta.get("version")
         if not recognised:
             return {
                 "status": "error",
@@ -123,6 +124,7 @@ def run_gprofiler_enrichment(
                 "status": "success",
                 "results": {},
                 "recognised": recognised,
+                "data_version": data_version,
                 "message": "No significant enrichment found",
             }
 
@@ -141,6 +143,7 @@ def run_gprofiler_enrichment(
             "status": "success",
             "results": organized,
             "recognised": recognised,
+            "data_version": data_version,
         }
 
     except Exception as e:

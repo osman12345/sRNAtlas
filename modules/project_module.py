@@ -19,7 +19,9 @@ import sys
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from config import config
+from modules import methods_log
 from modules.public_data_module import render_public_import
+from srnatlas.core.methods import methods_markdown
 from utils.file_handlers import validate_safe_path, sanitize_filename
 
 
@@ -52,6 +54,9 @@ SAVEABLE_KEYS = [
 
     # Trimming
     'trim_stats',
+
+    # Settings of every analysis, for the Methods section
+    'methods_log',
 
     # Settings
     'analysis_settings',
@@ -376,6 +381,10 @@ Tool Version: {config.version}
                 settings = st.session_state.analysis_settings
                 zf.writestr('config/analysis_settings.json', json.dumps(settings, indent=2))
 
+            methods = methods_log.current_methods()
+            if methods.sections:
+                zf.writestr('methods.md', methods_markdown(methods))
+
             # Metadata
             if 'metadata' in st.session_state:
                 meta = st.session_state.metadata
@@ -509,6 +518,7 @@ def render_data_upload():
             st.session_state.project_fastq_files = []
             st.session_state.project_fastq_names = []
             st.session_state.project_fastq_dir = None
+            methods_log.forget('data')
             st.success("Project files cleared")
             st.rerun()
 
@@ -608,6 +618,7 @@ def render_fastq_uploader():
             st.session_state.project_fastq_files = saved_paths
             st.session_state.project_fastq_dir = temp_dir
             st.session_state.project_fastq_names = [f.name for f in uploaded_files]
+            methods_log.record('data', {'source': 'upload', 'samples': [f.name for f in uploaded_files]})
 
             st.success(f"✅ Added {len(saved_paths)} files to project!")
             st.info("Files are now available in **Quality Control**, **Trimming**, and other modules.")
