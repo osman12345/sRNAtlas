@@ -24,8 +24,9 @@ import requests
 
 ENA = "https://www.ebi.ac.uk/ena/portal/api"
 GEO_SUMMARY = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi"
+BIOSAMPLES = "https://www.ebi.ac.uk/biosamples/samples"
 READS_HOST = "ftp.sra.ebi.ac.uk/"
-FIELDS = ("run_accession,experiment_accession,sample_alias,sample_title,scientific_name,library_strategy,"
+FIELDS = ("run_accession,experiment_accession,sample_accession,sample_alias,sample_title,scientific_name,library_strategy,"
           "library_layout,instrument_platform,read_count,base_count,fastq_ftp,fastq_bytes,fastq_md5,"
           "study_accession,study_title")
 
@@ -38,7 +39,7 @@ CONNECTIONS = 4  # the archive refuses connections when there are many
 _local = threading.local()
 
 
-def _get(url: str, params: Dict, attempts: int = 3) -> requests.Response:
+def _get(url: str, params: Optional[Dict] = None, attempts: int = 3) -> requests.Response:
     for attempt in range(1, attempts + 1):
         try:
             response = requests.get(url, params=params, timeout=(20, 60))
@@ -118,11 +119,24 @@ def _first_mate(run: Dict) -> Optional[Dict]:
             "md5": chosen["md5"], "reads": int(run["read_count"] or 0)}
 
 
+def _attributes(sample: str) -> Optional[Dict[str, str]]:
+    """What the submitter recorded about a sample, for example its treatment. None if it cannot be read."""
+    try:
+        response = _get(f"{BIOSAMPLES}/{sample}.json", attempts=2)
+        if response.status_code != 200:
+            return None
+        return {name: values[0]["text"] for name, values in response.json()["characteristics"].items()
+                if values and "text" in values[0]}
+    except (RuntimeError, ValueError, KeyError):
+        return None
+
+
 def find_samples(text: str) -> pd.DataFrame:
     """One row for every sequenced library of the accessions in ``text``.
 
     ``files`` lists the FASTQ files of a library, one for each run. It is empty
-    when the archive has no public FASTQ files for it.
+    when the archive has no public FASTQ files for it. ``attributes`` holds the
+    metadata of the sample, or None when they could not be read.
     """
     accessions = parse_accessions(text)
     with ThreadPoolExecutor(3) as pool:
@@ -146,6 +160,7 @@ def find_samples(text: str) -> pd.DataFrame:
         mates = 2 if first["library_layout"] == "PAIRED" and "_2.fastq" in first["fastq_ftp"] else 1
         rows.append({
             "sample": clean_name(title) or experiment, "title": title, "experiment": experiment,
+            "biosample": first["sample_accession"],
             "organism": first["scientific_name"], "strategy": first["library_strategy"],
             "paired": mates == 2, "platform": first["instrument_platform"],
             "reads": reads, "read_length": round(bases / reads / mates) if reads else 0,
@@ -154,6 +169,9 @@ def find_samples(text: str) -> pd.DataFrame:
         })
     table = pd.DataFrame(rows).sort_values(["study", "sample", "experiment"], ignore_index=True)
     table["bytes"] = [sum(f["bytes"] for f in files) for files in table["files"]]
+    samples = list(dict.fromkeys(table["biosample"]))
+    with ThreadPoolExecutor(8) as pool:
+        table["attributes"] = table["biosample"].map(dict(zip(samples, pool.map(_attributes, samples))))
     repeated = table["sample"].str.lower().duplicated(keep=False)
     table.loc[repeated, "sample"] += "_" + table["experiment"]
     return table

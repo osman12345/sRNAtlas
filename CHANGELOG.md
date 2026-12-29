@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Versioned reference sets for human, mouse and zebrafish (miRBase 23.1), `srnatlas reference`
 - Reads are assigned to miRNA or another RNA type, with a table of RNA types per sample
 - Demo: human MCF-7 cells in hypoxia (GSE47602), with a comparison against Camps et al. 2014. *Load demo* in the app, `srnatlas demo` on the command line
-- Project page: import raw reads from GEO, SRA, ENA, DDBJ and ArrayExpress by accession
+- Project page: import raw reads from GEO, SRA, ENA, DDBJ and ArrayExpress by accession. Conditions are detected from the study metadata or the sample names
 - Counting page: miRNAs are counted from hairpin alignments, isomiRs included
 
 ### Changed

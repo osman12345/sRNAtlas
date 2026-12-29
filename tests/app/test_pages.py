@@ -294,9 +294,10 @@ def test_import_from_public_repository(tmp_path, monkeypatch):
         return [{"run": run, "url": "", "bytes": 100, "md5": "", "reads": 10}]
 
     table = pd.DataFrame({
-        "sample": ["a", "b", "mrna"], "title": ["a", "b", "mrna"], "experiment": ["X1", "X2", "X3"],
-        "organism": "Homo sapiens", "strategy": ["miRNA-Seq", "miRNA-Seq", "RNA-Seq"], "paired": False,
-        "platform": "ILLUMINA", "reads": 10, "read_length": 36, "files": [files("R1"), files("R2"), files("R3")],
+        "sample": list("abcd") + ["mrna"], "title": list("abcd") + ["mrna"], "experiment": [f"X{i}" for i in range(5)],
+        "organism": "Homo sapiens", "strategy": ["miRNA-Seq"] * 4 + ["RNA-Seq"], "paired": False,
+        "platform": "ILLUMINA", "reads": 10, "read_length": 36, "files": [files(f"R{i}") for i in range(5)],
+        "attributes": [{"treatment": t, "sex": s} for t, s in (("untreated", "f"),) * 2 + (("drug +", "m"),) * 2] + [None],
         "study": "PRJNA1", "study_title": "Study", "bytes": 100})
     monkeypatch.setattr(config.paths, "output_dir", tmp_path)
     monkeypatch.setattr(public_data, "find_samples", lambda text: table)
@@ -314,9 +315,13 @@ def test_import_from_public_repository(tmp_path, monkeypatch):
     app = click(app, "Find samples")
     app = click(app, "Import samples")
     # The study says which libraries are small RNA, so the mRNA library is not selected.
-    assert app.session_state["project_fastq_names"] == ["a.fastq.gz", "b.fastq.gz"]
-    assert app.session_state["sample_metadata"] is None
+    assert app.session_state["project_fastq_names"] == [f"{s}.fastq.gz" for s in "abcd"]
+    assert app.session_state["sample_metadata"].to_dict("list") == {
+        "sample": list("abcd"), "condition": ["untreated"] * 2 + ["drug"] * 2}
     assert app.session_state["organism"] == "Homo sapiens"
-    assert any("2 files loaded" in s.value for s in app.success)
+    assert any("4 files loaded" in s.value for s in app.success)
+    source = next(s for s in app.selectbox if s.label == "Conditions from")
+    app = click(run(source.set_value("No conditions")), "Import samples")
+    assert app.session_state["sample_metadata"] is None
     app = click(app, "Clear Project Files")
     assert not list((tmp_path / "imports").iterdir())

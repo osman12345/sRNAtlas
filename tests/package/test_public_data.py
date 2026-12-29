@@ -16,7 +16,7 @@ def reads(start, n):
 def run(name, experiment, title, content=b"", **other):
     files = {f"ftp.sra.ebi.ac.uk/vol1/{name}{mate}.fastq.gz": c for mate, c in
              (content if isinstance(content, dict) else {"": content}).items()}
-    return {"run_accession": name, "experiment_accession": experiment, "sample_alias": "GSM1", "sample_title": title,
+    return {"run_accession": name, "experiment_accession": experiment, "sample_accession": "SAMN1", "sample_alias": "GSM1", "sample_title": title,
             "scientific_name": "Homo sapiens", "library_strategy": "miRNA-Seq", "library_layout": "SINGLE",
             "instrument_platform": "ILLUMINA", "read_count": "50", "base_count": "400",
             "fastq_ftp": ";".join(files), "fastq_bytes": ";".join(str(len(c)) for c in files.values()),
@@ -37,6 +37,7 @@ def archive(monkeypatch):
     files = {"https://" + url: c for r in runs for url, c in r["content"].items()}
     monkeypatch.setattr(public_data, "PART", 100)
     monkeypatch.setattr(public_data, "_runs", lambda endpoint, **query: runs)
+    monkeypatch.setattr(public_data, "_attributes", lambda sample: {"treatment": sample})
     monkeypatch.setattr(public_data, "fetch_part", lambda url, a, b: files[url][a:b + 1])
     return files
 
@@ -47,6 +48,7 @@ def test_one_row_for_every_library(archive):
         "SRX000001": "liver_1_SRX000001", "SRX000002": "Liver_1_SRX000002", "SRX000003": "kidney_A"}
     assert table["reads"].to_dict() == {"SRX000001": 100, "SRX000002": 50, "SRX000003": 50}
     assert set(table["read_length"]) == {8}
+    assert table["attributes"].tolist() == [{"treatment": "SAMN1"}] * 3
     assert [f["run"] for f in table.loc["SRX000001", "files"]] == ["SRR000001", "SRR000002"]
     pair = table.loc["SRX000003"]
     assert pair["paired"] and pair["files"][0]["url"].endswith("SRR000004_1.fastq.gz")
@@ -115,6 +117,6 @@ def test_grouped_geo_series(monkeypatch):
                                              "samples": [{"accession": "GSM1"}]}}}
 
     project = [run("SRR000001", "SRX000001", "in"), run("SRR000002", "SRX000002", "out", sample_alias="GSM2")]
-    monkeypatch.setattr(public_data, "_get", lambda *a: Answer())
+    monkeypatch.setattr(public_data, "_get", lambda *a, **k: Answer())
     monkeypatch.setattr(public_data, "_runs", lambda endpoint, **q: project if q.get("accession") == "PRJNA1" else [])
     assert public_data.find_samples("GSE5")["sample"].tolist() == ["in"]
