@@ -336,6 +336,23 @@ def generate_small_rna_section(fragments: Optional[pd.DataFrame], pirna_check: O
     return f'<div class="section"><h2>Other small RNAs</h2>{html}</div>' if html else ''
 
 
+def generate_new_mirna_section(result: Optional[Dict]) -> str:
+    """Candidates for new miRNAs that passed all checks"""
+    if not result:
+        return ''
+    candidates = result['candidates']
+    passed = candidates[candidates['passed'].astype(bool)]
+    html = (f"<p>miRDeep2 reported {len(candidates):,} new hairpins, of which {len(passed):,} passed all checks. "
+            "They are candidates and need confirmation.</p>")
+    if len(passed):
+        html += html_table([{
+            'Candidate': name, 'Mature sequence': r['mature_sequence'], 'Star sequence': r['star_sequence'],
+            'Mature reads': f"{r['mature_reads']:,}", 'Star reads': f"{r['star_reads']:,}", 'Score': f"{r['score']:,.1f}",
+            'Same seed as': r['same_seed_as'], 'Location': r['location'],
+        } for name, r in passed.iterrows()])
+    return f'<div class="section"><h2>New miRNAs</h2>{html}</div>'
+
+
 def generate_html_report(session_state: dict) -> str:
     """Generate complete HTML report"""
     content = ''
@@ -347,6 +364,7 @@ def generate_html_report(session_state: dict) -> str:
     content += generate_alignment_section(session_state.get('alignment_results'))
 
     content += generate_small_rna_section(session_state.get('trna_fragments'), session_state.get('pirna_check'))
+    content += generate_new_mirna_section(session_state.get('new_mirnas'))
 
     # DE results
     if session_state.get('de_results'):
@@ -441,6 +459,7 @@ def render_generate_report():
                 'annotated_counts': st.session_state.get('annotated_counts'),
                 'trna_fragments': st.session_state.get('trna_fragments'),
                 'pirna_check': st.session_state.get('pirna_check'),
+                'new_mirnas': st.session_state.get('new_mirnas'),
                 'de_results': st.session_state.get('de_results') if include_de else None,
                 'enrichment_results': st.session_state.get('enrichment_results') if include_enrichment else None,
             }
@@ -500,6 +519,9 @@ def render_download_data():
     for key, label in (('trna_fragments', 'tRNA Fragments'), ('pirna_counts', 'piRNA Counts')):
         if st.session_state.get(key) is not None:
             available_data.append((key, label, st.session_state[key]))
+
+    if st.session_state.get('new_mirnas'):
+        available_data.append(('new_mirnas', 'New miRNA Candidates', st.session_state.new_mirnas['candidates']))
 
     if st.session_state.get('annotated_counts') is not None:
         available_data.append(('annotated_counts', 'Annotated Counts', st.session_state.annotated_counts))

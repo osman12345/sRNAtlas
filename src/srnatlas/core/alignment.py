@@ -192,7 +192,8 @@ def prepare_reference(source: Path, output: Path) -> int:
 def build_bowtie_index(
     fasta_file: Path,
     output_prefix: Path,
-    threads: int = 8
+    threads: int = 8,
+    timeout: int = 3600
 ) -> Dict:
     """
     Build Bowtie index from FASTA file.
@@ -201,6 +202,7 @@ def build_bowtie_index(
         fasta_file: Path to reference FASTA
         output_prefix: Prefix for index files (e.g., /path/to/reference)
         threads: Number of threads for bowtie-build (default: 8)
+        timeout: Seconds after which the build is stopped
 
     Returns:
         dict: {
@@ -236,7 +238,7 @@ def build_bowtie_index(
             cmd,
             capture_output=True,
             text=True, errors='replace',
-            timeout=3600
+            timeout=timeout
         )
 
         if result.returncode == 0:
@@ -254,10 +256,10 @@ def build_bowtie_index(
             }
 
     except subprocess.TimeoutExpired:
-        logger.error("Index building timed out after 1 hour")
+        logger.error(f"Index building timed out after {timeout} seconds")
         return {
             'status': 'error',
-            'error': 'Index building timed out after 1 hour'
+            'error': f'Index building timed out after {timeout} seconds'
         }
     except Exception as e:
         logger.error(f"Index build exception: {e}")

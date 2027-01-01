@@ -626,3 +626,85 @@ def test_trna_fragments_and_pirnas(tmp_path, monkeypatch):
     assert not [b for b in databases.button if b.label in ("🔄 Update", "➕ Add piRNAs")]  # made from own files
     (made.path / "reference.json").write_text(json.dumps({**made.info, "code": "hsa", "taxid": 9606, "format": 1}))
     assert [b.label for b in page("database_module", "render_database_page").button][0] == "🔄 Update"
+
+
+def new_mirna_result(cutoff=5.0):
+    """What srnatlas.results.load_novel returns"""
+    row = {"passed": True, "strong": True, "failed": "", "score": 50.0, "mature_sequence": "TCACCGGGTGGAAACTAGCAGT", "star_sequence": "TGCTGGTTTCTTCCACAGTGGTA",
+           "mature_arm": "3p", "mature_reads": 315, "star_reads": 20, "samples": 2, "same_start_percent": 100.0,
+           "on_arms_percent": 99.5, "overhang_loop": 2, "overhang_end": 2, "paired_percent": 81.8, "base_pairs": 18, "loop_length": 16,
+           "same_seed_as": "", "known_hairpin": "", "rfam": "", "location": "2:3020..3081:+", "hairpin_sequence": "T", "structure": "."}
+    bad = {**row, "passed": False, "strong": False, "failed": "both_arms, overhang", "star_reads": 0, "overhang_loop": None}
+    table = pd.DataFrame([row, bad], index=pd.Index(["candidate-1", "candidate-2"], name="candidate"))
+    if cutoff is None:
+        table["passed"], table["strong"], table["failed"] = False, False, "score"
+    return {
+        "summary": {"score_cutoff": cutoff, "hairpins": 2, "passed": int(table["passed"].sum()), "strong": 1, "known_checked": 10, "known_passed": 8,
+                    "min_reads": 10, "signal_to_noise": 10, "reads_used": 5000},
+        "candidates": table, "counts": pd.DataFrame({"a": [200, 9], "b": [115, 9]}, index=table.index),
+        "genome_check": pd.DataFrame({"unexplained_reads": [50], "in_genome": [40], "not_in_genome": [10], "in_genome_percent": [80.0]},
+                                     index=pd.Index(["a"], name="sample")),
+        "hairpins": {n: f">x\nscore total\t5\nexp     ffMMMM\npri_seq     acgt\naaa_1_x{i}     acgt\t0\n"
+                     for i, n in enumerate(table.index)},
+    }
+
+
+def test_new_mirnas_page():
+    from modules.project_module import deserialize_value, serialize_value
+    from modules.reports_module import generate_new_mirna_section
+
+    empty = page("new_mirna_module", "render_new_mirna_page")
+    assert "Batch" in empty.info[0].value
+    result = new_mirna_result()
+    app = page("new_mirna_module", "render_new_mirna_page", new_mirnas=result)
+    assert [m.value for m in app.metric] == ["2", "1", "5", "80%"]
+    assert app.success[0].value.startswith("1 candidate passed all checks. Before you call")
+    assert app.dataframe[1].value["Rejected because of"].tolist() == ["only one arm, wrong overhang"]
+    assert set(app.dataframe[2].value[""]) == {"✅"} and "aaa_1_x0" in app.code[0].value and "score" not in app.code[0].value
+    app = run(app.selectbox(key="new_mirna_candidate").set_value("candidate-2"))
+    checks = app.dataframe[2].value.set_index("Check")
+    assert (checks[""] == "❌").sum() == 2 and "unknown and 2" in checks["Value"].tolist()
+
+    app = page("new_mirna_module", "render_new_mirna_page", new_mirnas=new_mirna_result(cutoff=None))
+    assert "no candidate is accepted" in app.warning[0].value and not app.success
+
+    html = generate_new_mirna_section(result)
+    assert "of which 1 passed" in html and "TCACCGGGTGGAAACTAGCAGT" in html and generate_new_mirna_section(None) == ""
+    saved = deserialize_value(json.loads(json.dumps(serialize_value(result))))
+    pd.testing.assert_frame_equal(saved["counts"], result["counts"], check_names=False)
+    assert saved["hairpins"] == result["hairpins"]
+    assert page("new_mirna_module", "render_new_mirna_page", new_mirnas=saved).metric[1].value == "1"
+
+
+def test_option_to_look_for_new_mirnas(tmp_path, monkeypatch):
+    """Needs miRDeep2, and a genome that is there or can be downloaded."""
+    from config import config
+    from srnatlas.core.genomes import prepare_genome
+    from srnatlas.core.reference_sets import ReferenceSet
+
+    monkeypatch.setattr(config.paths, "reference_dir", tmp_path)
+    source = ("from pathlib import Path\nimport streamlit as st\nfrom srnatlas.core.reference_sets import ReferenceSet\n"
+              "from modules.new_mirna_module import new_mirna_option\n"
+              "st.session_state.answer = new_mirna_option(ReferenceSet(Path('x'), {'code': st.session_state.code}), 'option')\n")
+
+    def option(code):
+        app = AppTest.from_string(source, default_timeout=60)
+        app.session_state["code"] = code
+        return run(app)
+
+    monkeypatch.setattr("modules.new_mirna_module.mirdeep_folder", lambda: None)
+    app = option("hsa")
+    assert app.checkbox(key="option").disabled and "mirdeep2" in app.code[0].value and app.session_state["answer"] is None
+    monkeypatch.setattr("modules.new_mirna_module.mirdeep_folder", lambda: Path("/somewhere"))
+    assert not option("rno").checkbox  # no genome
+    app = run(option("hsa").checkbox(key="option").check())
+    assert app.session_state["answer"] == {"genome": str(tmp_path / "genomes/hsa")} and "downloads the genome" in app.info[0].value
+
+    (tmp_path / "g.fa").write_text(">1\n" + "ACGTTGCA" * 50 + "\n")
+    prepare_genome("rno", tmp_path / "genomes", tmp_path / "g.fa")
+    app = run(option("rno").checkbox(key="option").check())
+    assert app.session_state["answer"] == {"genome": str(tmp_path / "genomes/rno")} and not app.info
+    databases = page("database_module", "render_database_page")
+    assert any("400" in m.value or "0 million bases" in m.value for m in databases.markdown)
+    click(databases, "Yes, delete")
+    assert not (tmp_path / "genomes/rno").exists()

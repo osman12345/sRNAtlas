@@ -40,6 +40,7 @@ SAVEABLE_KEYS = [
     'pirna_counts',
     'pirna_check',
     'analysed_rnas',
+    'new_mirnas',
     'sample_metadata',
     'annotations',
 
@@ -356,6 +357,10 @@ Tool Version: {config.version}
             for key in ('trna_fragments', 'pirna_counts', 'pirna_check'):
                 if st.session_state.get(key) is not None:
                     zf.writestr(f'results/{key}.csv', st.session_state[key].to_csv(index=key != 'trna_fragments'))
+
+            if st.session_state.get('new_mirnas'):
+                zf.writestr('results/new_mirna_candidates.csv', st.session_state.new_mirnas['candidates'].to_csv())
+                zf.writestr('results/new_mirna_counts.csv', st.session_state.new_mirnas['counts'].to_csv())
 
             # Annotated counts
             if st.session_state.get('annotated_counts') is not None:

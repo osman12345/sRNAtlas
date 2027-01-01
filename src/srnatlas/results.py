@@ -2,6 +2,7 @@
 
 import inspect
 import json
+import re
 from pathlib import Path
 from typing import Any, Dict, List, NamedTuple, Optional, Sequence
 
@@ -17,6 +18,7 @@ ISOMIR_LIMITS = {name: inspect.signature(count_isomirs).parameters[name].default
 TOOLS = {
     "data": (), "trimming": ("cutadapt",), "alignment": ("bowtie", "samtools"), "counting": ("pysam", "pandas", "numpy"),
     "filtering": (), "de": ("pydeseq2", "numpy", "scipy", "pandas"),
+    "new_mirnas": ("mirdeep2", "bowtie"),
 }
 
 
@@ -30,6 +32,7 @@ class Results(NamedTuple):
     trna_fragments: Optional[pd.DataFrame]
     pirnas: Optional[pd.DataFrame]
     pirna_check: Optional[pd.DataFrame]
+    novel: Optional[Dict]                 # see load_novel
     de: Optional[pd.DataFrame]
     normalized: Optional[pd.DataFrame]
     config: Dict[str, Any]
@@ -43,6 +46,21 @@ class Results(NamedTuple):
 
 def _table(path: Path, **options) -> Optional[pd.DataFrame]:
     return pd.read_csv(path, **options) if path.is_file() else None
+
+
+def load_novel(folder: Path) -> Optional[Dict]:
+    """Result of the search for new miRNAs: summary, candidates, counts, genome_check and hairpins."""
+    if not (folder / "summary.json").is_file():
+        return None
+    hairpins = re.split(r"^(candidate-\d+)\n", (folder / "hairpins.txt").read_text(), flags=re.MULTILINE)[1:]
+    return {
+        "summary": json.loads((folder / "summary.json").read_text()),
+        "candidates": pd.read_csv(folder / "candidates.csv", index_col=0, keep_default_na=False,
+                                  na_values={"overhang_loop": "", "overhang_end": ""}),
+        "counts": pd.read_csv(folder / "candidate_counts.csv", index_col=0),
+        "genome_check": pd.read_csv(folder / "genome_check.csv", index_col=0),
+        "hairpins": dict(zip(hairpins[::2], hairpins[1::2])),
+    }
 
 
 def load_results(folder: Path, samples: Path, finished: str = "") -> Results:
@@ -74,6 +92,7 @@ def load_results(folder: Path, samples: Path, finished: str = "") -> Results:
         trna_fragments=_table(folder / "counts" / "trna_fragments.csv", index_col=FRAGMENT_KEYS, keep_default_na=False),
         pirnas=_table(folder / "counts" / "pirnas.csv", index_col=0),
         pirna_check=_table(folder / "counts" / "pirna_check.csv", index_col=0),
+        novel=load_novel(folder / "novel"),
         de=pd.read_csv(de / "differential_expression.csv", index_col=0) if de else None,
         normalized=pd.read_csv(de / "normalized_counts.csv", index_col=0) if de else None,
         config=provenance["config"], versions=provenance["versions"], finished=finished,
@@ -135,4 +154,9 @@ def methods_log(results: Results, kit: str = "", data: Optional[Dict] = None) ->
         record = {"step": step, "settings": values, "finished": results.finished, "versions": versions(TOOLS[step])}
         log[step] = {"record": record, "history": list(history)}
         history.append(record)
+    if results.novel:
+        log["new_mirnas"] = {
+            "record": {"step": "new_mirnas", "settings": {**results.novel["summary"], "samples": len(results.samples)},
+                       "finished": results.finished, "versions": versions(TOOLS["new_mirnas"])},
+            "history": [r for r in history if r["step"] in ("data", "trimming", "alignment")]}
     return log

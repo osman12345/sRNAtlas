@@ -140,7 +140,40 @@ Every group needs at least two samples, and three or more is better. The page ha
 
 ### Unaligned Reads
 
-Lists frequent sequences among the reads that did not align, ranked by read count. Use it to see what is missing in the reference. A frequent sequence is not evidence of a new miRNA, because the page checks neither the genome nor the hairpin of a precursor.
+Lists frequent sequences among the reads that did not align, ranked by read count. Use it to see what is missing in the reference. A frequent sequence is not evidence of a new miRNA, because the page checks neither the genome nor the hairpin of a precursor. Use *New miRNAs* for that.
+
+### New miRNAs
+
+Shows candidates for miRNAs that are not in miRBase. The search is optional. It takes long, so it runs as a batch job:
+
+1. Install [miRDeep2](https://github.com/osman12345/sRNAtlas/blob/main/docs/INSTALLATION.md#mirdeep2).
+2. On the *Batch* page, switch on **Also look for new miRNAs** and start the job. The first job for a species also downloads the genome and makes its index, which can take an hour. The search itself takes about 15 minutes for 3 million reads.
+3. When the job has finished, click **Open results** and go to *New miRNAs*.
+
+[miRDeep2](https://doi.org/10.1093/nar/gkr688) finds hairpins in the genome that carry reads. Reads of tRNAs, rRNAs and other known RNAs are left out before. miRDeep2 reports many hairpins that are not miRNAs, so its authors [recommend further checks](https://doi.org/10.1261/rna.079098.122). A candidate passes only if it meets all of them:
+
+| Check | Limit |
+|---|---|
+| miRDeep2 score | high enough for an estimated signal-to-noise ratio of 10 |
+| Mature reads | at least 10 in all samples together |
+| Both arms | at least one read from the other arm |
+| Overhang | 3' ends 0 to 4 nt longer than the other arm. Drosha and Dicer leave 2 nt |
+| Same start | at least 50% of the mature reads |
+| Reads on the two arms | at least 90% of all reads on the hairpin |
+| Hairpin | at least 60% of the mature sequence paired, and a loop of at least 8 nt |
+| Not known | no match to a known miRNA hairpin, rRNA or tRNA |
+
+The limits for the overhang, the start and the pairs are those of the [high confidence set of miRBase](https://doi.org/10.1093/nar/gkt1181). **Strong evidence** means at least 90% of the mature reads with the same start, 10 reads from the other arm and 16 base pairs, as is typical for miRNAs in MirGeneDB.
+
+To test the search, we hid 60 known miRNAs in human data (MCF-7 cells, testis and plasma). The search reported 56 of them, and 49 passed all checks. None of the 25 other reported hairpins passed.
+
+- **No candidate is the normal result for human and mouse,** where nearly all miRNAs are known.
+- **A candidate that passes is still a candidate.** Look at the reads on its hairpin and at its place in a genome browser. Confirm it in other samples or by experiment.
+- **Known miRNAs that pass** shows how strict the checks are for your data. Many entries of miRBase do not pass, because they are probably not miRNAs, or because they have too few reads.
+- **Samples:** all samples of the job are searched together. More reads give a better estimate of the noise.
+- **Not included:** candidates are not added to the miRNA counts or to the differential expression. Their reads per sample can be downloaded. For plants, use another tool.
+
+The page also shows how many of the unexplained reads are in the genome at all. If many are not, look for another organism in the sample or for the wrong adapter.
 
 ### isomiR
 
@@ -175,6 +208,8 @@ Runs the whole analysis of many samples in one go: trimming, alignment, counting
 2. **Reference and library:** choose the species and the library kit. The other settings have the same defaults as the pages.
 3. **Comparison:** choose the two groups to compare. Each needs at least two samples.
 4. Click **Start job** and open the *Jobs* tab.
+
+To look for new miRNAs as well, see *New miRNAs* above.
 
 Jobs run in the background, one after the other. They go on when you close the browser. If one fails or is cut off, for example by a restart, click **Continue**: finished steps are not repeated.
 
@@ -266,6 +301,7 @@ FASTA files with hairpins and mature sequences, named as in miRBase. Name other 
 | Figures | HTML, PNG, SVG, PDF |
 | Report | HTML |
 | Methods | Markdown |
+| New miRNA candidates | CSV, and the hairpins as text |
 | Project | `.srna` |
 
 ## FAQ
@@ -288,7 +324,7 @@ Small RNA reads are short. Bowtie 1 is made for short reads and lets you set the
 
 ### Can I align to a genome?
 
-Yes, with a single FASTA or an existing index, and *Reference is a genome* switched on. Reads are then counted per chromosome, not per gene, so this is useful for quality checks but not for differential expression.
+Yes, with a single FASTA or an existing index, and *Reference is a genome* switched on. Reads are then counted per chromosome, not per gene, so this is useful for quality checks but not for differential expression. To look for new miRNAs in the genome, see *New miRNAs*.
 
 ### Can I use another species?
 
