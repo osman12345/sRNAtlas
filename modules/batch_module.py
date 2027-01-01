@@ -15,8 +15,8 @@ import pandas as pd
 import streamlit as st
 
 from config import config
-from modules import methods_log
-from modules.alignment_module import species_index
+from modules import methods_log, small_rna_module
+from modules.alignment_module import pirna_option, species_index
 from modules.de_module import index_by_sample
 from modules.demo_module import demo_reads_loaded
 from modules.trimming_module import ADAPTER_PRESETS, show_umi_warnings, umi_settings
@@ -305,6 +305,7 @@ def render_new_job():
     st.subheader("2. Reference and library")
     chosen = st.selectbox("Species", list(sets), index=species_index(sets), format_func=lambda p: sets[p].label,
                           key="batch_species")
+    pirnas = pirna_option(sets[chosen], "batch_pirna")
     settings, kit = choose_settings()
 
     st.subheader("3. Comparison")
@@ -325,7 +326,7 @@ def render_new_job():
     project = st.session_state.batch_source == PROJECT
     sheet = samples.rename(columns={'Sample': 'sample', 'path': 'fastq', **factors})
     sheet = sheet[['sample', 'fastq', *factors.values()]]
-    settings = {'reference': {'set': str(Path(chosen).resolve())}, **settings}
+    settings = {'reference': {'set': str(Path(chosen).resolve()), **({'pirna': True} if pirnas else {})}, **settings}
     if comparison:
         settings['de'] = comparison
     try:
@@ -389,6 +390,7 @@ def open_results(job: jobs.Job) -> None:
     state.alignment_output_dir = str(job.results / "alignment")
     state.alignment_reference_set = job.info['reference_set']
     state.count_matrix, state.isomir_counts, state.rna_composition = results.counts, results.isomirs, results.rna_types
+    small_rna_module.keep_counts(results.counts, results.trna_fragments, results.pirnas, results.pirna_check)
     if results.de is not None:
         state.de_results = {'status': 'success', 'results': {results.comparison: results.de}, 'failed_contrasts': {},
                             'normalized_counts': results.normalized, 'alpha': 0.05}

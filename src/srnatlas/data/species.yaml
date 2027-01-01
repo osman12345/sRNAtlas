@@ -8,15 +8,18 @@ hsa:
   taxid: 9606
   ensembl_ncrna: https://ftp.ensembl.org/pub/release-116/fasta/homo_sapiens/ncrna/Homo_sapiens.GRCh38.ncrna.fa.gz
   rrna: [NR_046235.3]                 # 45S precursor: 18S, 5.8S and 28S
+  pirna: true                         # in piRBase, through RNAcentral
 mmu:
   name: Mus musculus
   common_name: mouse
   taxid: 10090
   ensembl_ncrna: https://ftp.ensembl.org/pub/release-116/fasta/mus_musculus/ncrna/Mus_musculus.GRCm39.ncrna.fa.gz
   rrna: [NR_046233.2]                 # 45S precursor
+  pirna: true                         # in piRBase, through RNAcentral
 dre:
   name: Danio rerio
   common_name: zebrafish
   taxid: 7955
   ensembl_ncrna: https://ftp.ensembl.org/pub/release-116/fasta/danio_rerio/ncrna/Danio_rerio.GRCz11.ncrna.fa.gz
   rrna: [XR_015496695.1, XR_015496696.1, XR_015484629.1, XR_015484669.2]  # two forms each of 18S and 28S
+  # RNAcentral has only 66 piRBase sequences of zebrafish, which do not look like piRNAs

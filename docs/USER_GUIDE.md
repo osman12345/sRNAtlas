@@ -60,8 +60,10 @@ UMIs must be identical to count as the same. Sequencing errors in UMIs therefore
 Builds the reference that reads are aligned to.
 
 - **Reference sets** (recommended): human, mouse and zebrafish. A set holds the miRNAs of miRBase 23.1 and other RNAs (rRNA, tRNA, snoRNA, snRNA, Y RNA and more) from Ensembl, NCBI and GtRNAdb.
+- **piRNAs** (human and mouse): open the set and click **Add piRNAs**. They come from piRBase, through RNAcentral. Add them only if you study ovary or testis.
+- **Updates:** a set made with an earlier version of sRNAtlas shows *an update is available*. Click **Update**, then align your samples again.
 - **Another species:** enter its miRBase code, for example `rno` for rat or `ath` for Arabidopsis. This set holds miRNAs only, so fragments of tRNA or rRNA may be counted as miRNAs.
-- **Your own miRNA files:** hairpins, mature miRNAs and, if you have them, other RNAs.
+- **Your own miRNA files:** hairpins, mature miRNAs and, if you have them, other RNAs and piRNAs.
 - **Single FASTA:** any sequences, counted one by one, without isomiRs or RNA types.
 
 Use the same set for a whole project, because miRNA names and sequences differ between miRBase releases.
@@ -76,6 +78,7 @@ With a reference set, each read is given to the first of these that it matches:
 2. another RNA, without mismatches
 3. a miRNA hairpin, with mismatches
 4. another RNA, with mismatches
+5. a piRNA, without mismatches, if you switched on *Also look for piRNAs*
 
 This keeps tRNA and rRNA fragments from being reported as miRNAs. The app reuses finished samples when the reads, reference and settings are the same.
 
@@ -85,10 +88,44 @@ Shows mapping rate, strand, read length, first nucleotide and RNA types of the a
 
 ### Counting
 
-- **After alignment to a reference set:** click **Count miRNAs**. Reads are counted per mature miRNA, isomiRs included. The page also shows the reads of each RNA type.
+- **After alignment to a reference set:** click **Count small RNAs**. Reads are counted per mature miRNA, isomiRs included. The page also shows the reads of each RNA type, tRNA fragments and piRNAs.
+- **RNAs to analyse:** miRNAs are used on the next pages. Choose tRNA fragments or piRNAs here to compare these between groups instead. This removes the DE results you have, so download them first. Targets and GO/Pathway are for miRNAs only.
 - **After alignment to a single FASTA:** choose how to count reads with several alignments, then click **Generate Count Matrix**.
 - **Your own counts:** upload a table instead.
 - **Filtering:** removes miRNAs with low counts. Nothing is removed until you click **Apply Filter**.
+
+#### tRNA fragments
+
+Cells cut tRNAs into fragments, which can be more frequent than miRNAs. They are counted when the reference set has other RNAs. The rules follow [MINTmap](https://doi.org/10.1038/srep41184): a read must match a mature tRNA without mismatches, with CCA at its 3' end.
+
+| Type | Part of the tRNA |
+|---|---|
+| 5'-half | from the 5' end to the anticodon loop |
+| 3'-half | from the anticodon loop to the 3' end |
+| 5'-tRF | starts at the 5' end, with another end |
+| 3'-tRF | ends at the 3' end, with another start |
+| i-tRF | reaches neither end |
+
+- **Names:** many tRNAs have the same sequence, so a fragment gets the name of every tRNA that contains it, for example `Ala-AGC/Ala-CGC`.
+- **Also in:** other RNA types of the reference set with the same sequence. Other places in the genome are not checked.
+- **Trimming:** the default maximum of 35 nt removes most 3' halves and some 5' halves. To see them, set it to 50 nt. Your reads must be longer than that.
+- **Not counted:** reads with mismatches or deletions. Chemical changes of the tRNA often cause these, and can also stop the sequencing of a fragment completely. Counts of different fragments are therefore hard to compare, while the same fragment can be compared between samples.
+
+#### piRNAs
+
+piRNAs are 24 to 32 nt long and are found in ovary and testis. In other tissues and in plasma, reads that match an annotated piRNA are nearly always [fragments of other RNAs](https://doi.org/10.1038/s42003-017-0001-7). The option *Also look for piRNAs* is therefore off by default.
+
+1. On the *Databases* page, add piRNAs to the reference set.
+2. On the *Alignment* or *Batch* page, switch on **Also look for piRNAs**.
+3. After counting, look at the result for each sample:
+
+| Result | Meaning |
+|---|---|
+| piRNAs present | At least 50% of the unexplained sequences of 26 to 31 nt start with U, as real piRNAs do |
+| no sign of piRNAs | Fewer start with U. Do not interpret the piRNA counts |
+| too few reads to tell | Fewer than 300 different sequences |
+
+The limits of this check were set for sRNAtlas and tested on a few samples only. Annotated piRNAs that share 18 nt or more with a miRNA hairpin or another RNA are left out. Many real piRNAs are in no database, so the counts show only a part of them.
 
 ### DE Analysis
 
@@ -170,11 +207,14 @@ Presets and default values, which can be exported and imported. At present, the 
 | Trimming | Quality cutoff | 20 |
 | Trimming | Adapter error rate | 0.1 |
 | Trimming | Remove PCR duplicates with UMIs | off |
+| Alignment | Also look for piRNAs | off |
 | Alignment | Mismatches (`-v`) | 1 |
 | Alignment | Alignments per read (`-k`) | 50 |
 | Alignment | Best alignments only (`--best --strata`) | on |
 | Alignment | Sense strand only (`--norc`) | on |
 | Counting | miRNA ends | start within 2 nt, end within 4 nt |
+| Counting | tRNA fragments | 16 nt or longer, no mismatches |
+| Counting | piRNAs | 24 to 32 nt, no mismatches |
 | Counting | Reads with several alignments | shared equally |
 | Filtering | Minimum CPM | 0.5 in at least 2 samples |
 | DE Analysis | FDR | 0.05 |
@@ -214,7 +254,7 @@ treated_2,treated,2
 
 ### Your own miRNA files
 
-FASTA files with hairpins and mature sequences, named as in miRBase. Name other RNAs `type|name`, for example `tRNA|Ala-AGC-1`.
+FASTA files with hairpins and mature sequences, named as in miRBase. Name other RNAs `type|name`, for example `tRNA|Ala-AGC-1`. tRNAs need the amino acid and the anticodon in their name, and CCA at the end of the sequence, to be used for tRNA fragments.
 
 ### Results
 
@@ -222,7 +262,7 @@ FASTA files with hairpins and mature sequences, named as in miRBase. Name other 
 |---|---|
 | Trimmed reads | FASTQ (`.fastq.gz`) |
 | Alignments | BAM with index |
-| Counts, isomiRs, RNA types, DE results, targets, enrichment | CSV |
+| Counts, isomiRs, tRNA fragments, piRNAs, RNA types, DE results, targets, enrichment | CSV |
 | Figures | HTML, PNG, SVG, PDF |
 | Report | HTML |
 | Methods | Markdown |

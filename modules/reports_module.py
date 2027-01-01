@@ -19,6 +19,7 @@ from config import config
 from modules import methods_log
 from srnatlas.core.differential import significance_column
 from srnatlas.core.methods import methods_html
+from srnatlas.core.trna_fragments import FRAGMENT_KEYS, TYPES
 
 
 # HTML Report Template
@@ -319,6 +320,22 @@ def generate_enrichment_section(enrichment_results: dict) -> str:
     return html
 
 
+def generate_small_rna_section(fragments: Optional[pd.DataFrame], pirna_check: Optional[pd.DataFrame]) -> str:
+    """tRNA fragments by type, and the signs of piRNAs, one row per sample"""
+    html = ''
+    if fragments is not None and len(fragments):
+        types = fragments.drop(columns=[k for k in FRAGMENT_KEYS if k != 'type']).groupby('type').sum()
+        types = types.reindex(TYPES, fill_value=0)
+        html += '<h3>Reads on tRNA fragments</h3>' + html_table([
+            {'Sample': sample, **{t: f"{n:,.0f}" for t, n in types[sample].items()}} for sample in types])
+    if pirna_check is not None and len(pirna_check):
+        html += '<h3>piRNAs</h3>' + html_table([{
+            'Sample': sample, 'Reads on annotated piRNAs': f"{r['annotated_pirna_reads']:,}",
+            'Unexplained sequences that start with U (%)': f"{r['starts_with_u_percent']:.1f}", 'Result': r['result'],
+        } for sample, r in pirna_check.iterrows()])
+    return f'<div class="section"><h2>Other small RNAs</h2>{html}</div>' if html else ''
+
+
 def generate_html_report(session_state: dict) -> str:
     """Generate complete HTML report"""
     content = ''
@@ -328,6 +345,8 @@ def generate_html_report(session_state: dict) -> str:
 
     content += generate_qc_section(session_state.get('qc_results'), session_state.get('trim_stats'))
     content += generate_alignment_section(session_state.get('alignment_results'))
+
+    content += generate_small_rna_section(session_state.get('trna_fragments'), session_state.get('pirna_check'))
 
     # DE results
     if session_state.get('de_results'):
@@ -420,6 +439,8 @@ def render_generate_report():
                 'methods': methods_log.current_methods() if include_methods else None,
                 'count_matrix': st.session_state.get('count_matrix'),
                 'annotated_counts': st.session_state.get('annotated_counts'),
+                'trna_fragments': st.session_state.get('trna_fragments'),
+                'pirna_check': st.session_state.get('pirna_check'),
                 'de_results': st.session_state.get('de_results') if include_de else None,
                 'enrichment_results': st.session_state.get('enrichment_results') if include_enrichment else None,
             }
@@ -475,6 +496,10 @@ def render_download_data():
 
     if st.session_state.get('count_matrix') is not None:
         available_data.append(('count_matrix', 'Count Matrix', st.session_state.count_matrix))
+
+    for key, label in (('trna_fragments', 'tRNA Fragments'), ('pirna_counts', 'piRNA Counts')):
+        if st.session_state.get(key) is not None:
+            available_data.append((key, label, st.session_state[key]))
 
     if st.session_state.get('annotated_counts') is not None:
         available_data.append(('annotated_counts', 'Annotated Counts', st.session_state.annotated_counts))

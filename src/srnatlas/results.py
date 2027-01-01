@@ -8,7 +8,8 @@ from typing import Any, Dict, List, NamedTuple, Optional, Sequence
 import pandas as pd
 
 from .core.isomirs import ISOMIR_KEYS, count_isomirs
-from .core.methods import logged_commands
+from .core.methods import logged_commands, pirna_settings, trna_settings
+from .core.trna_fragments import FRAGMENT_KEYS
 from .core.umis import AFTER_ADAPTER, BEFORE_ADAPTER, totals
 
 # How far a read may end from the annotated miRNA
@@ -26,6 +27,9 @@ class Results(NamedTuple):
     counts: pd.DataFrame
     isomirs: Optional[pd.DataFrame]
     rna_types: Optional[pd.DataFrame]
+    trna_fragments: Optional[pd.DataFrame]
+    pirnas: Optional[pd.DataFrame]
+    pirna_check: Optional[pd.DataFrame]
     de: Optional[pd.DataFrame]
     normalized: Optional[pd.DataFrame]
     config: Dict[str, Any]
@@ -67,6 +71,9 @@ def load_results(folder: Path, samples: Path, finished: str = "") -> Results:
         counts=pd.read_csv(folder / "counts" / "counts.csv", index_col=0),
         isomirs=_table(folder / "counts" / "isomirs.csv", index_col=ISOMIR_KEYS),
         rna_types=_table(folder / "counts" / "rna_types.csv", index_col=0),
+        trna_fragments=_table(folder / "counts" / "trna_fragments.csv", index_col=FRAGMENT_KEYS, keep_default_na=False),
+        pirnas=_table(folder / "counts" / "pirnas.csv", index_col=0),
+        pirna_check=_table(folder / "counts" / "pirna_check.csv", index_col=0),
         de=pd.read_csv(de / "differential_expression.csv", index_col=0) if de else None,
         normalized=pd.read_csv(de / "normalized_counts.csv", index_col=0) if de else None,
         config=provenance["config"], versions=provenance["versions"], finished=finished,
@@ -94,7 +101,7 @@ def methods_log(results: Results, kit: str = "", data: Optional[Dict] = None) ->
         },
         "alignment": {
             "reference_set": config.get("reference_info"), "reference": Path(config["reference"].get("fasta", "")).name,
-            **alignment, "suppress_multi": 0, "report_all": False, "best_mode": True, "strata": True,
+            **alignment, "pirna": "pirna" in config["reference"], "suppress_multi": 0, "report_all": False, "best_mode": True, "strata": True,
             "forward_only": True, "samples": len(aligned), "reads_in": sum(s["total_reads"] for s in aligned),
             "reads_aligned": sum(s["aligned_reads"] for s in aligned),
             "commands": logged_commands(Path(first["bam_file"]).with_name(f"{first['sample']}_alignment.log")),
@@ -102,6 +109,7 @@ def methods_log(results: Results, kit: str = "", data: Optional[Dict] = None) ->
         "counting": {
             "source": "reference set" if results.isomirs is not None else "alignment", "mode": "fractional",
             "min_mapq": 0, "features": len(results.counts), "samples": results.counts.shape[1], **ISOMIR_LIMITS,
+            **trna_settings(results.trna_fragments), **pirna_settings(results.pirnas, results.pirna_check),
         },
     }
     if results.de is not None:

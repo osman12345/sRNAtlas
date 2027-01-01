@@ -154,7 +154,7 @@ def test_reference_set(tmp_path, monkeypatch):
     assert any("toy" in e.label for e in databases.expander)
     app = align(page("alignment_module", "render_alignment_page", trim_output_files=[str(fastq)]), tmp_path)
     state = {k: app.session_state[k] for k in ("alignment_bam_files", "alignment_reference_set")}
-    app = click(page("counting_module", "render_counting_page", **state), "Count miRNAs")
+    app = click(page("counting_module", "render_counting_page", **state), "Count small RNAs")
     assert app.session_state["count_matrix"].to_dict() == {"S1": {"miR-1": 80}}
     types = app.session_state["rna_composition"]["S1"]
     assert (types["miRNA"], types["tRNA"], types["unassigned"]) == (80, 15, 5)
@@ -553,3 +553,76 @@ def test_trimming_page_with_umis(tmp_path):
     with_report = page("reports_module", "render_reports_page", trim_stats=app.session_state["trim_stats"],
                        methods_log=app.session_state["methods_log"])
     click(with_report, "Generate Report")
+
+
+@needs_tools
+def test_trna_fragments_and_pirnas(tmp_path, monkeypatch):
+    """From reads to differential expression of tRNA fragments, and back to miRNAs."""
+    from config import config
+    from modules.project_module import deserialize_value, serialize_value
+    from srnatlas.core.reference_sets import build_reference_set
+
+    rng = random.Random(12)
+
+    def rna(n):
+        return "".join(rng.choice("ACGT") for _ in range(n))
+
+    mirnas, trnas = [rna(22) for _ in range(6)], [rna(32) + "T" + "GCC" + rna(37) + "CCA" for _ in range(12)]
+    pirnas = ["T" + rna(28) for _ in range(20)]
+    records = {
+        "hairpin": {f"mir-{i}": "ACGTTGCAAGCTTGACC" + m + "GGTACCTTAGCAATCG" for i, m in enumerate(mirnas)},
+        "mature": {f"miR-{i}": m for i, m in enumerate(mirnas)},
+        "other": {f"tRNA|tRNA-{a}-GCC-1-1": t for a, t in zip(
+            "Ala Arg Asn Asp Cys Gln Glu Gly His Ile Leu Lys".split(), trnas)},
+        "pirna": {f"piR-{i}": p for i, p in enumerate(pirnas)},
+    }
+    for kind, sequences in records.items():
+        (tmp_path / f"{kind}.fa").write_text("".join(f">{n}\n{s}\n" for n, s in sequences.items()))
+    monkeypatch.setattr(config.paths, "reference_dir", tmp_path)
+    made = build_reference_set("toy", tmp_path / "sets", **{k: tmp_path / f"{k}.fa" for k in records})
+    files = []
+    for sample in ("ctrl_1", "ctrl_2", "drug_1", "drug_2"):
+        reads = [m for m in mirnas for _ in range(20)] + pirnas
+        reads += [t[:33] for i, t in enumerate(trnas) for _ in range(rng.randint(90, 110) * (1 if i or "ctrl" in sample else 6))]
+        files.append(tmp_path / f"{sample}.fastq")
+        files[-1].write_text("".join(f"@r{i}\n{r}\n+\n{'I' * len(r)}\n" for i, r in enumerate(reads)))
+
+    app = page("alignment_module", "render_alignment_page", trim_output_files=[str(f) for f in files])
+    assert not app.checkbox(key="alignment_pirna_option").value
+    app = align(run(app.checkbox(key="alignment_pirna_option").check()), tmp_path)
+    state = {k: app.session_state[k] for k in ("alignment_bam_files", "alignment_reference_set", "methods_log")}
+    metadata = pd.DataFrame({"sample": [f.stem for f in files], "group": ["ctrl", "ctrl", "drug", "drug"]})
+    app = click(page("counting_module", "render_counting_page", sample_metadata=metadata, **state), "Count small RNAs")
+    assert app.session_state["trna_fragments"]["type"].tolist() == ["5'-half"] * 12
+    assert app.session_state["pirna_counts"].shape == (20, 4)
+    assert any("Too few reads to tell" in w.value for w in app.warning)
+    for key in ("trna_fragments", "pirna_counts", "pirna_check"):  # in a saved project
+        saved = deserialize_value(json.loads(json.dumps(serialize_value(app.session_state[key]))))
+        pd.testing.assert_frame_equal(saved, app.session_state[key], check_dtype=False, check_names=False)
+
+    app = run(next(s for s in app.selectbox if s.label == "RNAs to analyse").set_value("tRNA fragments, per tRNA and type"))
+    assert app.session_state["count_matrix"].shape == (12, 4)
+    keys = ("count_matrix", "sample_metadata", "methods_log", "mirna_counts", "trna_fragments", "pirna_counts",
+            "pirna_check", "analysed_rnas", "alignment_results")
+    state = {k: app.session_state[k] for k in keys if k in app.session_state}
+    de = click(page("de_module", "render_de_page", **state), "Run Differential")
+    table = de.session_state["de_results"]["results"]["drug_vs_ctrl"]
+    assert table["padj"].idxmin() == "Ala-GCC 5'-half"
+    html = report_of(de).replace("&#x27;", "'")
+    assert "used the counts of tRNA fragments, per tRNA and type" in html
+
+    state.update(de_results=de.session_state["de_results"], methods_log=de.session_state["methods_log"])
+    for module, function in (("target_prediction_module", "render_target_prediction_page"), ("enrichment_module", "render_enrichment_page")):
+        other = page(module, function, **state)
+        assert any("needs miRNAs, but the DE results are of: tRNA" in w.value for w in other.warning)
+    click(page("reports_module", "render_reports_page", **state), "Generate Report")
+
+    app = page("counting_module", "render_counting_page", **state)
+    app = run(next(s for s in app.selectbox if s.label == "RNAs to analyse").set_value("miRNAs"))
+    assert app.session_state["count_matrix"].shape == (6, 4) and app.session_state["de_results"] is None
+    assert "de" not in app.session_state["methods_log"]
+
+    databases = page("database_module", "render_database_page")
+    assert not [b for b in databases.button if b.label in ("🔄 Update", "➕ Add piRNAs")]  # made from own files
+    (made.path / "reference.json").write_text(json.dumps({**made.info, "code": "hsa", "taxid": 9606, "format": 1}))
+    assert [b.label for b in page("database_module", "render_database_page").button][0] == "🔄 Update"

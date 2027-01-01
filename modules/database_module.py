@@ -13,7 +13,9 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from config import config
 from modules.alignment_module import build_bowtie_index
-from srnatlas.core.reference_sets import build_reference_set, list_reference_sets, supported_species
+from srnatlas.core.reference_sets import (
+    add_pirnas, build_reference_set, list_reference_sets, outdated, supported_species, update_reference_set,
+)
 
 
 def reference_set_dir() -> Path:
@@ -137,6 +139,18 @@ def build_set(code: str, **files) -> None:
         st.rerun()
 
 
+def change_set(reference, change, label: str) -> None:
+    """Add to a set or update it, and report the result on the page"""
+    try:
+        with st.status(f"{label}...", expanded=True) as status:
+            change(reference.path, threads=config.alignment.threads, progress=st.write)
+            status.update(label=f"{reference.info['code']} is ready", state="complete")
+    except (ValueError, RuntimeError, OSError) as e:
+        st.error(f"The reference set was not changed: {e}")
+    else:
+        st.rerun()
+
+
 def render_reference_sets(bowtie_ok: bool):
     """Sets that are ready and species that can be added"""
     st.markdown("""
@@ -145,8 +159,19 @@ def render_reference_sets(bowtie_ok: bool):
     """)
     ready = {s.info['code']: s for s in list_reference_sets(reference_set_dir())}
 
-    for reference in ready.values():
-        with st.expander(f"✅ {reference.label}", expanded=False):
+    species = supported_species()
+    for code, reference in ready.items():
+        old = outdated(reference)
+        with st.expander(f"{'🔄' if old else '✅'} {reference.label}{': an update is available' if old else ''}", expanded=False):
+            if old:
+                st.markdown("The new version finds fragments of mitochondrial tRNAs and the 5' end of tRNA-His. "
+                            "Samples must be aligned again after the update.")
+                if st.button("🔄 Update", key=f"update_set_{code}", disabled=not bowtie_ok):
+                    change_set(reference, update_reference_set, f"Updating {code}")
+            elif reference.pirna is None and species.get(code, {}).get('pirna') and reference.info.get('taxid'):
+                if st.button("➕ Add piRNAs", key=f"pirna_{code}", disabled=not bowtie_ok,
+                             help="From piRBase, through RNAcentral (9 MB). Only useful for ovary and testis."):
+                    change_set(reference, add_pirnas, f"Adding piRNAs to {code}")
             st.dataframe(
                 [{'Type': kind, 'Sequences': n} for kind, n in reference.info['sequences'].items()],
                 hide_index=True)
@@ -182,8 +207,11 @@ def render_own_set(bowtie_ok: bool):
         'other': st.file_uploader(
             "Other small RNAs (optional)", type=['fa', 'fasta', 'fna', 'gz'], key="own_other",
             help="Name sequences type|name, for example tRNA|Ala-AGC-1, to see each type in the results"),
+        'pirna': st.file_uploader(
+            "piRNAs (optional)", type=['fa', 'fasta', 'fna', 'gz'], key="own_pirna",
+            help="Needs other small RNAs as well. piRNAs that share 18 nt with one of these are left out"),
     }
-    complete = name and uploads['hairpin'] and uploads['mature']
+    complete = name and uploads['hairpin'] and uploads['mature'] and (uploads['other'] or not uploads['pirna'])
     if st.button("🔨 Build reference set", disabled=not (bowtie_ok and complete)):
         with tempfile.TemporaryDirectory() as temp_dir:
             files = {}

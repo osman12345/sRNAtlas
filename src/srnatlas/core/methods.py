@@ -17,6 +17,8 @@ from html import escape
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
+from .pirnas import CHECKED_LENGTHS, FRAGMENT_OVERLAP, LIKELY, MIN_FIRST_U, PIRNA_LENGTHS
+from .trna_fragments import MIN_LENGTH
 from .umis import POSITIONS
 
 REFERENCES = {
@@ -28,6 +30,9 @@ REFERENCES = {
     "mirbase": "Kozomara A, Birgaoanu M, Griffiths-Jones S. miRBase: from microRNA sequences to function. Nucleic Acids Res. 2019;47(D1):D155-D162. doi:10.1093/nar/gky1141",
     "gtrnadb": "Chan PP, Lowe TM. GtRNAdb 2.0: an expanded database of transfer RNA genes identified in complete and draft genomes. Nucleic Acids Res. 2016;44(D1):D184-D189. doi:10.1093/nar/gkv1309",
     "rnacentral": "RNAcentral Consortium. RNAcentral 2021: secondary structure integration, improved sequence search and new member databases. Nucleic Acids Res. 2021;49(D1):D212-D220. doi:10.1093/nar/gkaa921",
+    "pirbase": "Wang J, et al. piRBase: integrating piRNA annotation in all aspects. Nucleic Acids Res. 2022;50(D1):D265-D272. doi:10.1093/nar/gkab1012",
+    "mintmap": "Loher P, Telonis AG, Rigoutsos I. MINTmap: fast and exhaustive profiling of nuclear and mitochondrial tRNA fragments from short RNA-seq data. Sci Rep. 2017;7:41184. doi:10.1038/srep41184",
+    "tosar": "Tosar JP, Rovira C, Cayota A. Non-coding RNA fragments account for the majority of annotated piRNAs expressed in somatic non-gonadal tissues. Commun Biol. 2018;1:2. doi:10.1038/s42003-017-0001-7",
     "ensembl": "Martin FJ, et al. Ensembl 2023. Nucleic Acids Res. 2023;51(D1):D933-D941. doi:10.1093/nar/gkac958",
     "deseq2": "Love MI, Huber W, Anders S. Moderated estimation of fold change and dispersion for RNA-seq data with DESeq2. Genome Biol. 2014;15:550. doi:10.1186/s13059-014-0550-8",
     "pydeseq2": "Muzellec B, Teleńczuk M, Cabeli V, Andreux M. PyDESeq2: a python package for bulk RNA-seq differential expression analysis. Bioinformatics. 2023;39(9):btad547. doi:10.1093/bioinformatics/btad547",
@@ -180,7 +185,7 @@ def _trimming(s: Dict, v: Dict) -> Section:
     ], s.get("commands", []))
 
 
-_SOURCES = (("miRBase", "mirbase"), ("GtRNAdb", "gtrnadb"), ("RNAcentral", "rnacentral"), ("Ensembl", "ensembl"))
+_SOURCES = (("miRBase", "mirbase"), ("GtRNAdb", "gtrnadb"), ("RNAcentral", "rnacentral"), ("piRBase", "pirbase"), ("Ensembl", "ensembl"))
 
 
 def _source_text(source: Dict) -> str:
@@ -199,8 +204,10 @@ def _alignment(s: Dict, v: Dict) -> Section:
     mismatches = s["mismatches"]
     settings: List[Tuple[str, str]] = []
     if info:
-        sources = [_source_text(x) for x in info.get("sources", [])]
-        others = {k: n for k, n in info["sequences"].items() if k not in ("hairpin", "mature")}
+        pirnas = info["sequences"].get("piRNA", 0) if s.get("pirna") else 0
+        used = [x for x in info.get("sources", []) if pirnas or "piRNA" not in x["name"]]
+        sources = [_source_text(x) for x in used]
+        others = {k: n for k, n in info["sequences"].items() if k not in ("hairpin", "mature", "piRNA")}
         text += (f"to the {info['sequences']['hairpin']:,} miRNA hairpins of {info['name']} "
                  f"({info['mirna_source']} [[mirbase]])")
         if others:
@@ -211,12 +218,18 @@ def _alignment(s: Dict, v: Dict) -> Section:
                      if mismatches else ".")
         else:
             text += f", allowing {_count(mismatches, 'mismatch', 'mismatches')}."
+        if pirnas:
+            text += (f" Reads of {PIRNA_LENGTHS[0]} to {PIRNA_LENGTHS[1]} nt without any such match were then compared with "
+                     f"{pirnas:,} piRNAs, without mismatches.")
+            if info.get("pirnas_left_out"):
+                text += (f" Before, {info['pirnas_left_out']:,} annotated piRNAs were left out because they share at least "
+                         f"{FRAGMENT_OVERLAP} nt with a miRNA hairpin or another RNA [[tosar]].")
         if sources:
             text += f" The reference sequences came from {_list(sources)}."
         settings += [("Species", info["name"]), ("Reference set made", info.get("created", "unknown"))]
         settings += [(f"Source: {x['name']}", f"{x['address']}, retrieved {x['retrieved']}, SHA-256 {x['sha256'][:16]}")
-                     for x in info.get("sources", [])]
-        settings += [(f"Sequences: {k}", f"{n:,}") for k, n in info["sequences"].items()]
+                     for x in used]
+        settings += [(f"Sequences: {k}", f"{n:,}") for k, n in info["sequences"].items() if pirnas or k != "piRNA"]
     else:
         text += f"to {s['reference']}, allowing {_count(mismatches, 'mismatch', 'mismatches')}."
         settings.append(("Reference", s["reference"]))
@@ -258,6 +271,21 @@ _MODES = {
 }
 
 
+def trna_settings(fragments) -> Dict:
+    """What the log of a run says about the table of ``trna_fragments.fragment_matrix``."""
+    if fragments is None:
+        return {}
+    return {"trna": {"fragments": len(fragments), "reads": int(fragments.to_numpy().sum())}}
+
+
+def pirna_settings(pirnas, check) -> Dict:
+    """The same for the tables of ``pirnas.pirna_matrix`` and ``pirnas.pirna_check``."""
+    if pirnas is None or check is None:
+        return {}
+    return {"pirna": {"pirnas": len(pirnas), "reads": int(round(pirnas.to_numpy().sum())), "check": {
+        str(sample): [row["result"], float(row["starts_with_u_percent"])] for sample, row in check.iterrows()}}}
+
+
 def _counting(s: Dict, v: Dict) -> Section:
     size = f"{_count(s['features'], 'RNA')} in {_count(s['samples'], 'sample')}"
     if s["source"] == "upload":
@@ -274,10 +302,30 @@ def _counting(s: Dict, v: Dict) -> Section:
                 "identical sequences were counted as one. The counts of all isomiRs of a miRNA were added up. "
                 "Reads on several other RNAs were divided equally between their types. "
                 f"This gave {size.replace('RNA', 'miRNA', 1)}.")
-        return Section("Counting of miRNAs", text, [
+        settings = [
             ("Largest difference at the 5' end", f"{s['max_5p']} nt"),
             ("Largest difference at the 3' end", f"{s['max_3p']} nt"),
-            ("miRNAs", f"{s['features']:,}"), ("Samples", str(s["samples"]))])
+            ("miRNAs", f"{s['features']:,}"), ("Samples", str(s["samples"]))]
+        if s.get("trna"):
+            text += (f" tRNA fragments were counted as in MINTmap [[mintmap]]: reads of at least {MIN_LENGTH} nt that matched a "
+                     "mature tRNA without mismatches, including its CCA tail, were counted per sequence "
+                     f"({_count(s['trna']['fragments'], 'fragment')}, {s['trna']['reads']:,} reads). They were called halves when "
+                     "they ended or started in the anticodon loop, 5' or 3' tRFs when they reached one end of the tRNA, and "
+                     "internal tRFs (i-tRFs) otherwise. Whether they also occur elsewhere in the genome was not tested.")
+            settings += [("tRNA fragments", f"{s['trna']['fragments']:,}"), ("Shortest tRNA fragment", f"{MIN_LENGTH} nt")]
+        if s.get("pirna"):
+            check = s["pirna"]["check"]
+            text += (f" Reads on piRNAs were assigned to the piRNA with the same 5' end and the most similar length "
+                     f"({_count(s['pirna']['pirnas'], 'piRNA')}, {s['pirna']['reads']:,} reads). To see whether a sample contained "
+                     f"piRNAs, the different sequences of {CHECKED_LENGTHS[0]} to {CHECKED_LENGTHS[1]} nt that matched no other "
+                     f"RNA were examined: piRNAs were assumed when at least {MIN_FIRST_U}% of them started with U. This was so in "
+                     f"{sum(r == LIKELY for r, _ in check.values())} of {_count(len(check), 'sample')}.")
+            settings += [("piRNAs", f"{s['pirna']['pirnas']:,}")]
+            settings += [(f"Start with U: {name}", f"{share:g}% ({result})") for name, (result, share) in check.items()]
+        if s.get("analysed"):
+            text += f" The analyses after this step used the counts of {s['analysed']}."
+            settings.append(("Counts used in later steps", s["analysed"]))
+        return Section("Counting of small RNAs" if s.get("trna") or s.get("pirna") else "Counting of miRNAs", text, settings)
     text = (f"Reads on the sense strand of each reference sequence were counted with pysam {v.get('pysam', '')}; "
             f"{_MODES.get(s['mode'], s['mode'])}.")
     if s["min_mapq"]:

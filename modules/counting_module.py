@@ -16,17 +16,27 @@ from config import config
 from utils.file_handlers import parse_fasta_annotations
 from utils.plotting import plot_rna_type_distribution
 from utils.error_handling import ErrorClassifier, format_error_for_streamlit
-from modules import methods_log
+from modules import methods_log, small_rna_module
 from modules.mirna_lookup import reference_directory
 from srnatlas.core.mirnas import annotate_mirnas
-from srnatlas.core.composition import rna_composition
+from srnatlas.core.composition import HAIRPIN_REST, UNASSIGNED, rna_composition
 from srnatlas.core.isomirs import isomir_matrix, mirna_matrix
+from srnatlas.core.methods import pirna_settings, trna_settings
+from srnatlas.core.pirnas import has_pirnas, pirna_check, pirna_matrix
 from srnatlas.core.reference_sets import load_reference_set
+from srnatlas.core.trna_fragments import fragment_matrix
 from srnatlas.results import ISOMIR_LIMITS
 from srnatlas.core.counting import (
     COUNTING_MODES, COUNTING_MODE_FRACTIONAL, COUNTING_MODE_PRIMARY, COUNTING_MODE_UNIQUE,
     filter_low_counts, process_bam_files_with_stats, sample_name_from_bam, validate_bam_before_counting,
 )
+
+# Colours of the RNA types. The table below the chart has all types
+OTHER_TYPES = "other RNA"
+TYPE_COLORS = {
+    'miRNA': '#257de0', HAIRPIN_REST: '#f47230', 'tRNA': '#00b894', 'rRNA': '#f2a600', 'Mt_tRNA': '#ee7fac',
+    'snoRNA': '#008a17', 'piRNA': '#6a4ce2', 'Y_RNA': '#ec4647', OTHER_TYPES: '#7f7f7f', UNASSIGNED: '#d0d0d0',
+}
 
 
 def sample_columns(counts: pd.DataFrame) -> List[str]:
@@ -45,6 +55,7 @@ def set_count_matrix(counts: pd.DataFrame, sample_stats: Optional[pd.DataFrame] 
     st.session_state.de_results = None
     st.session_state.isomir_counts = None
     st.session_state.rna_composition = None
+    small_rna_module.keep_counts(None)
     st.session_state.target_results = None
     st.session_state.enrichment_results = None
     methods_log.forget('counting', 'filtering', 'de', 'targets', 'enrichment', 'arms')
@@ -64,14 +75,20 @@ def annotate_count_matrix(count_matrix: pd.DataFrame, annotations: pd.DataFrame)
 
 
 def count_with_set(bam_files: List[Path], reference_path: str) -> None:
-    """Count miRNAs, isomiRs and RNA types of samples aligned to a reference set"""
+    """Count all small RNAs of samples aligned to a reference set"""
     reference = load_reference_set(reference_path)
     bams = {sample_name_from_bam(b): Path(b) for b in bam_files}
     isomirs = isomir_matrix(bams, reference.hairpin, reference.mature)
     counts = mirna_matrix(isomirs)
     counts = counts.loc[counts.sum(axis=1).sort_values(ascending=False).index]
     composition = rna_composition(bams, counts)
-    set_count_matrix(counts, source='reference set', after=['alignment'], **ISOMIR_LIMITS)
+    fragments = fragment_matrix(bams, reference.other) if reference.other else None
+    pirnas = check = None
+    if any(has_pirnas(b) for b in bams.values()):
+        pirnas, check = pirna_matrix(bams), pirna_check(bams)
+    set_count_matrix(counts, source='reference set', after=['alignment'], **ISOMIR_LIMITS,
+                     **trna_settings(fragments), **pirna_settings(pirnas, check))
+    small_rna_module.keep_counts(counts, fragments, pirnas, check)
     st.session_state.isomir_counts = isomirs
     st.session_state.rna_composition = composition
 
@@ -79,8 +96,9 @@ def count_with_set(bam_files: List[Path], reference_path: str) -> None:
 def render_set_counting(bam_files: List[Path], reference_path: str) -> None:
     """Counting for samples aligned to a reference set"""
     st.info("These samples were aligned to a **reference set**. Reads are counted per mature miRNA, isomiRs included. "
-            "miRNAs with identical sequences are reported together, for example `miR-1-1/miR-1-2`.")
-    if st.button("🔢 Count miRNAs", type="primary"):
+            "miRNAs with identical sequences are reported together, for example `miR-1-1/miR-1-2`. "
+            "tRNA fragments, and piRNAs if you looked for them, are counted too.")
+    if st.button("🔢 Count small RNAs", type="primary"):
         with st.spinner("Counting..."):
             try:
                 count_with_set(bam_files, reference_path)
@@ -99,8 +117,10 @@ def render_composition() -> None:
     import plotly.express as px
 
     st.subheader("RNA types")
-    share = (100 * table / table.sum()).reset_index().melt('rna_type', var_name='Sample', value_name='Reads (%)')
-    st.plotly_chart(px.bar(share, x='Sample', y='Reads (%)', color='rna_type',
+    shown = table.groupby([t if t in TYPE_COLORS else OTHER_TYPES for t in table.index]).sum()
+    shown = shown.loc[[t for t in TYPE_COLORS if t in shown.index]].rename_axis('rna_type')
+    share = (100 * shown / shown.sum()).reset_index().melt('rna_type', var_name='Sample', value_name='Reads (%)')
+    st.plotly_chart(px.bar(share, x='Sample', y='Reads (%)', color='rna_type', color_discrete_map=TYPE_COLORS,
                            labels={'rna_type': 'RNA type'}), width="stretch")
     st.dataframe(table, width="stretch")
     col1, col2 = st.columns(2)
@@ -114,9 +134,10 @@ def render_counting_page():
     """Render the counting page"""
     st.header("📈 Read Counting & Annotation")
 
-    tab1, tab2, tab3, tab4 = st.tabs([
+    tab1, tab2, tab5, tab3, tab4 = st.tabs([
         "📁 Input Data",
         "🔢 Count Matrix",
+        "🧩 tRNA fragments & piRNAs",
         "🏷️ Annotation",
         "🔍 Filtering"
     ])
@@ -132,6 +153,11 @@ def render_counting_page():
 
     with tab4:
         render_filtering()
+
+    with tab5:
+        small_rna_module.render_trna_fragments()
+        st.divider()
+        small_rna_module.render_pirnas()
 
 
 def render_counting_input():
@@ -336,6 +362,7 @@ def render_count_matrix():
         st.info("Please load data in the 'Input Data' tab first.")
         return
 
+    small_rna_module.render_choice()
     counts = st.session_state.count_matrix
 
     # Identify sample columns
@@ -374,13 +401,14 @@ def render_count_matrix():
     import plotly.express as px
 
     fig = px.bar(
-        x=top_features.index[::-1],
-        y=top_features.values[::-1],
+        x=top_features.values[::-1],
+        y=top_features.index[::-1],
         orientation='h',
         title=f"Top {top_n} Most Abundant Features",
-        labels={'x': 'RNA ID', 'y': 'Total Reads'}
+        labels={'x': 'Total Reads', 'y': 'RNA ID'}
     )
-    fig.update_layout(height=max(400, top_n * 20))
+    fig.update_layout(height=150 + 22 * len(top_features))
+    fig.update_yaxes(dtick=1)  # every name
     st.plotly_chart(fig, width="stretch")
 
     # Download

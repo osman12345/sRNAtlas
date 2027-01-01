@@ -20,9 +20,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Report: tables of read quality, trimming and alignment
 - Batch page: runs the whole analysis of many samples in the background, with progress, stop and continue. The results open in the other pages
 - UMIs: optional removal of PCR duplicates on the Trimming and Batch pages and in the workflow, with settings for QIAseq miRNA. Warns when the UMIs are too short or the settings look wrong
+- tRNA fragments: counts per sequence and per tRNA and type (halves and tRFs, with the rules of MINTmap)
+- piRNAs for human and mouse: optional, matched last, with a check whether the samples show signs of real piRNAs. `srnatlas reference hsa --pirna`
+- Counting page: choose miRNAs, tRNA fragments or piRNAs for the differential expression
 - `SRNATLAS_DATA_DIRS`: more folders from which the app may read
 
 ### Changed
+- Reference sets have names and CCA ends for mitochondrial tRNAs and the extra 5' G of tRNA-His. Update existing sets on the Databases page, then align again
 - README, guides and Help page rewritten. The Help page shows the guides in `docs/`
 - The Novel miRNA page is now called Unaligned Reads, because it cannot find new miRNAs. The genome upload and hairpin option, which had no effect, are gone
 - The app needs Snakemake. Run `pip install -r requirements.txt` after updating

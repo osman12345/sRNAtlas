@@ -18,7 +18,9 @@ from .core.differential import run_pydeseq2_analysis
 from .core.isomirs import (
     ISOMIR_KEYS, analyze_arm_switching, differential_isomir_usage, isomir_matrix, mirna_matrix,
 )
+from .core.pirnas import pirna_check, pirna_matrix
 from .core.post_align_qc import analyze_bam_basic
+from .core.trna_fragments import fragment_matrix, group_matrix
 from .core.trimming import run_cutadapt
 
 
@@ -50,10 +52,10 @@ def trim(config: Dict, sample: str, output: Path, threads: int) -> None:
 def index(config: Dict, prefix: Path, threads: int) -> None:
     """Build the Bowtie index from a DNA-alphabet copy of the reference.
 
-    A prefix called ``other`` indexes the other RNAs.
+    A prefix called ``other`` indexes the other RNAs, and ``pirna`` the piRNAs.
     """
     reference = config["reference"]
-    source = reference["other"] if prefix.name == "other" else reference.get("hairpin") or reference["fasta"]
+    source = reference[prefix.name] if prefix.name in ("other", "pirna") else reference.get("hairpin") or reference["fasta"]
     fasta = prefix.with_suffix(".fa")
     prepare_reference(Path(source), fasta)
     _check(build_bowtie_index(fasta, prefix, threads), "Index")
@@ -62,7 +64,8 @@ def index(config: Dict, prefix: Path, threads: int) -> None:
 def align(config: Dict, sample: str, fastq: Path, prefix: Path, outdir: Path, threads: int) -> None:
     if "other" in config["reference"]:
         result = align_by_priority(
-            fastq, prefix, prefix.with_name("other"), outdir, threads=threads, **config["alignment"])
+            fastq, prefix, prefix.with_name("other"), outdir, threads=threads,
+            pirna_index=prefix.with_name("pirna") if "pirna" in config["reference"] else None, **config["alignment"])
     else:
         result = run_alignment(fastq, prefix, outdir, threads=threads, **config["alignment"])
     _check(result, "Alignment")
@@ -84,6 +87,13 @@ def count(config: Dict, bams: Dict[str, Path], outdir: Path) -> None:
         isomirs.to_csv(outdir / "isomirs.csv")
         counts = mirna_matrix(isomirs)
         rna_composition(bams, counts).to_csv(outdir / "rna_types.csv")
+        if "other" in reference:
+            fragments = fragment_matrix(bams, Path(reference["other"]))
+            fragments.to_csv(outdir / "trna_fragments.csv")
+            group_matrix(fragments).to_csv(outdir / "trna_groups.csv")
+        if "pirna" in reference:
+            pirna_matrix(bams).to_csv(outdir / "pirnas.csv")
+            pirna_check(bams).to_csv(outdir / "pirna_check.csv")
     else:
         columns = {s: count_reads_from_bam(Path(b)).iloc[:, 0] for s, b in bams.items()}
         counts = pd.concat(columns, axis=1).fillna(0.0)

@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from config import config
 from modules import methods_log
 from modules.mirna_lookup import choose_significant, sequences_of, targetscan_table
+from modules.small_rna_module import only_mirnas
 from srnatlas.core import enrichment, targets
 from srnatlas.core.mirnas import species_code
 from srnatlas.core.reference_sets import supported_species
@@ -122,7 +123,7 @@ def render_enrichment_input():
     elif source == "From DE Results":
         if st.session_state.get('de_results') is None:
             st.warning("No DE results available. Run DE analysis first.")
-        else:
+        elif only_mirnas("This page"):
             names = choose_significant()
             sequences = sequences_of(names)
             code = species_code(sequences)

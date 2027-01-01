@@ -61,11 +61,23 @@ rule index_other:
         "{SRNATLAS} index {CONFIG:q} --prefix index/other --threads {threads}"
 
 
+rule index_pirna:
+    input:
+        settings["reference"].get("pirna", []),
+    output:
+        "index/pirna.fa",
+        multiext("index/pirna", ".1.ebwt", ".2.ebwt", ".3.ebwt", ".4.ebwt", ".rev.1.ebwt", ".rev.2.ebwt"),
+    threads: 4
+    shell:
+        "{SRNATLAS} index {CONFIG:q} --prefix index/pirna --threads {threads}"
+
+
 rule align:
     input:
         fastq="trimmed/{sample}.fastq.gz",
         index=rules.index.output,
         other=rules.index_other.output if "other" in settings["reference"] else [],
+        pirna=rules.index_pirna.output if "pirna" in settings["reference"] else [],
     output:
         bam="alignment/{sample}_sorted.bam",
         bai="alignment/{sample}_sorted.bam.bai",
@@ -85,6 +97,8 @@ rule count:
     output:
         "counts/counts.csv",
         ["counts/isomirs.csv", "counts/rna_types.csv"] if "hairpin" in settings["reference"] else [],
+        ["counts/trna_fragments.csv", "counts/trna_groups.csv"] if "other" in settings["reference"] else [],
+        ["counts/pirnas.csv", "counts/pirna_check.csv"] if "pirna" in settings["reference"] else [],
     params:
         bams=lambda w, input: [f"{s}={b}" for s, b in zip(SAMPLES, input.bams)],
     shell:
