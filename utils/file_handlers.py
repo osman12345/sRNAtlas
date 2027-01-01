@@ -27,6 +27,8 @@ def _get_allowed_dirs():
             Path(config.paths.reference_dir).resolve(),
             Path(config.paths.jobs_dir).resolve(),
             Path(tempfile.gettempdir()).resolve(),
+            # More folders with reads, chosen by whoever runs the app
+            *(Path(d).expanduser().resolve() for d in os.environ.get('SRNATLAS_DATA_DIRS', '').split(os.pathsep) if d),
         ]
     return _ALLOWED_BASE_DIRS
 
@@ -53,7 +55,7 @@ def validate_safe_path(file_path: Union[str, Path], must_exist: bool = False) ->
 
     # Check path is under an allowed directory
     allowed = _get_allowed_dirs()
-    if not any(str(file_path).startswith(str(d)) for d in allowed):
+    if not any(file_path.is_relative_to(d) for d in allowed):
         logger.warning(f"Path validation failed: '{file_path}' not in allowed directories")
         raise ValueError(
             f"Path '{file_path}' is outside allowed directories. "

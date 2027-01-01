@@ -9,6 +9,7 @@ from typing import Any, Dict, List
 
 import pandas as pd
 
+from . import __version__
 from .config import load_samples
 from .core.alignment import build_bowtie_index, prepare_reference, run_alignment
 from .core.composition import align_by_priority, rna_composition
@@ -124,7 +125,8 @@ def provenance(config: Dict, output: Path) -> None:
         "config": config,
         "versions": {
             "python": platform.python_version(),
-            **{p: version(p) for p in ("srnatlas", "pydeseq2", "pysam", "pandas", "numpy", "scipy", "cutadapt")},
+            "srnatlas": __version__,
+            **{p: version(p) for p in ("pydeseq2", "pysam", "pandas", "numpy", "scipy", "cutadapt")},
             "bowtie": tool("bowtie", "--version"),
             "samtools": tool("samtools", "--version"),
         },

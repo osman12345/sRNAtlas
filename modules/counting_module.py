@@ -7,7 +7,6 @@ import pandas as pd
 import numpy as np
 from pathlib import Path
 from typing import List, Optional
-import inspect
 import tempfile
 
 import sys
@@ -21,8 +20,9 @@ from modules import methods_log
 from modules.mirna_lookup import reference_directory
 from srnatlas.core.mirnas import annotate_mirnas
 from srnatlas.core.composition import rna_composition
-from srnatlas.core.isomirs import count_isomirs, isomir_matrix, mirna_matrix
+from srnatlas.core.isomirs import isomir_matrix, mirna_matrix
 from srnatlas.core.reference_sets import load_reference_set
+from srnatlas.results import ISOMIR_LIMITS
 from srnatlas.core.counting import (
     COUNTING_MODES, COUNTING_MODE_FRACTIONAL, COUNTING_MODE_PRIMARY, COUNTING_MODE_UNIQUE,
     filter_low_counts, process_bam_files_with_stats, sample_name_from_bam, validate_bam_before_counting,
@@ -71,8 +71,7 @@ def count_with_set(bam_files: List[Path], reference_path: str) -> None:
     counts = mirna_matrix(isomirs)
     counts = counts.loc[counts.sum(axis=1).sort_values(ascending=False).index]
     composition = rna_composition(bams, counts)
-    limits = {name: inspect.signature(count_isomirs).parameters[name].default for name in ('max_5p', 'max_3p')}
-    set_count_matrix(counts, source='reference set', after=['alignment'], **limits)
+    set_count_matrix(counts, source='reference set', after=['alignment'], **ISOMIR_LIMITS)
     st.session_state.isomir_counts = isomirs
     st.session_state.rna_composition = composition
 

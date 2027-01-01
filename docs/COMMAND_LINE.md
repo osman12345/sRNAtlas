@@ -118,3 +118,10 @@ command again continues an interrupted run and repeats only what changed.
 
 UMI deduplication, genome alignment, novel miRNA
 annotation, target prediction and enrichment.
+
+## Jobs of the app
+
+The *Batch* page uses this workflow. Every job is a folder in `jobs` with its own
+`config.yaml`, so `srnatlas run jobs/<job>/config.yaml` repeats it on the command line.
+The app starts a worker that runs the waiting jobs one after the other. You can also
+start it yourself: `srnatlas worker jobs`.

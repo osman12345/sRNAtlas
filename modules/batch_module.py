@@ -1,757 +1,476 @@
 """
-Batch Processing Module for sRNAtlas
-Run multiple analyses and manage job queues
+Batch page: the whole analysis of many samples, in the background
 """
-import streamlit as st
-import pandas as pd
-import numpy as np
-from pathlib import Path
-from typing import List, Dict, Optional, Tuple, Callable
+import gzip
+import importlib.util
+import io
+import os
+import re
+import zipfile
 from datetime import datetime
-import json
-import json as json_module
-import time
-import threading
-import queue
-from dataclasses import dataclass, asdict
-from enum import Enum
+from pathlib import Path
+from typing import Dict, List, Optional
 
-import sys
-sys.path.insert(0, str(Path(__file__).parent.parent))
+import pandas as pd
+import streamlit as st
 
 from config import config
+from modules import methods_log
+from modules.alignment_module import species_index
+from modules.de_module import index_by_sample
+from modules.demo_module import demo_reads_loaded
+from modules.trimming_module import ADAPTER_PRESETS
+from srnatlas import jobs
+from srnatlas.core import demo
+from srnatlas.core.conditions import from_names
+from srnatlas.core.public_data import clean_name
+from srnatlas.core.reference_sets import list_reference_sets
+from srnatlas.results import load_results, methods_log as log_of_run
+from utils.file_handlers import validate_safe_path
+
+READS = ('.fastq.gz', '.fq.gz', '.fastq', '.fq')
+PROJECT, FOLDER = "Files of this project", "Folder on the sRNAtlas computer"
+LOOK_AGAIN = 3  # seconds
+# The workflow removes 3' adapters only
+KITS = {name: p for name, p in ADAPTER_PRESETS.items() if p['3_adapter'] is not None and not p['5_adapter']}
+CONTROL = re.compile(r"control|ctrl|untreated|normal|normoxia|wild|^wt$|mock|vehicle|healthy|dmso|^0", re.IGNORECASE)
+LABELS = {
+    jobs.QUEUED: "⏳ Waiting", jobs.RUNNING: "🔄 Running", jobs.COMPLETED: "✅ Finished", jobs.FAILED: "❌ Failed",
+    jobs.CANCELLED: "🚫 Stopped", jobs.INTERRUPTED: "⚠️ Interrupted",
+}
+# Results in the session that belong to the analysis before
+OTHER_RESULTS = (
+    'qc_results', 'post_qc_results', 'isomir_results', 'diff_isomir_results', 'arm_switching_results', 'novel_results',
+    'annotations', 'enrichment_genes', 'enrichment_background', 'target_mirna_seqs', 'target_results_species',
+)
 
 
-class JobStatus(Enum):
-    PENDING = "pending"
-    RUNNING = "running"
-    COMPLETED = "completed"
-    FAILED = "failed"
-    CANCELLED = "cancelled"
-
-
-@dataclass
-class BatchJob:
-    """Represents a batch processing job"""
-    job_id: str
-    job_type: str  # 'trimming', 'alignment', 'counting', 'de_analysis', 'full_pipeline'
-    status: JobStatus
-    created_at: str
-    started_at: Optional[str] = None
-    completed_at: Optional[str] = None
-    progress: float = 0.0
-    message: str = ""
-    parameters: Optional[Dict] = None
-    input_files: Optional[List[str]] = None
-    output_files: Optional[List[str]] = None
-    error: Optional[str] = None
-    results: Optional[Dict] = None
-
-
-class BatchProcessor:
-    """Manages batch job processing"""
-
-    def __init__(self):
-        self.jobs: Dict[str, BatchJob] = {}
-        self.job_queue = queue.Queue()
-        self.is_processing = False
-        self._load_jobs()
-        self._lock = threading.Lock()
-
-    def _load_jobs(self):
-        """Load jobs from storage"""
-        jobs_file = Path(config.paths.output_dir) / "batch_jobs.json"
-        if jobs_file.exists():
-            try:
-                with open(jobs_file, 'r') as f:
-                    data = json.load(f)
-                    for job_id, job_data in data.items():
-                        job_data['status'] = JobStatus(job_data['status'])
-                        self.jobs[job_id] = BatchJob(**job_data)
-            except Exception:
-                pass
-
-    def _save_jobs(self):
-        """Save jobs to storage (thread-safe)"""
-        jobs_file = Path(config.paths.output_dir) / "batch_jobs.json"
-        jobs_file.parent.mkdir(parents=True, exist_ok=True)
-
-        data = {}
-        for job_id, job in self.jobs.items():
-            job_dict = asdict(job)
-            job_dict['status'] = job.status.value
-            data[job_id] = job_dict
-
-        with self._lock:
-            with open(jobs_file, 'w') as f:
-                json.dump(data, f, indent=2)
-
-    def create_job(
-        self,
-        job_type: str,
-        parameters: Dict,
-        input_files: List[str]
-    ) -> BatchJob:
-        """Create a new batch job"""
-        job_id = f"{job_type}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
-
-        job = BatchJob(
-            job_id=job_id,
-            job_type=job_type,
-            status=JobStatus.PENDING,
-            created_at=datetime.now().isoformat(),
-            parameters=parameters,
-            input_files=input_files,
-            output_files=[]
-        )
-
-        self.jobs[job_id] = job
-        self._save_jobs()
-
-        return job
-
-    def update_job(self, job_id: str, **kwargs):
-        """Update job attributes"""
-        if job_id in self.jobs:
-            job = self.jobs[job_id]
-            for key, value in kwargs.items():
-                if hasattr(job, key):
-                    setattr(job, key, value)
-            self._save_jobs()
-
-    def get_job(self, job_id: str) -> Optional[BatchJob]:
-        """Get job by ID"""
-        return self.jobs.get(job_id)
-
-    def list_jobs(self, status: Optional[JobStatus] = None) -> List[BatchJob]:
-        """List all jobs, optionally filtered by status"""
-        jobs = list(self.jobs.values())
-        if status:
-            jobs = [j for j in jobs if j.status == status]
-        return sorted(jobs, key=lambda j: j.created_at, reverse=True)
-
-    def cancel_job(self, job_id: str):
-        """Cancel a pending job"""
-        if job_id in self.jobs:
-            job = self.jobs[job_id]
-            if job.status == JobStatus.PENDING:
-                job.status = JobStatus.CANCELLED
-                self._save_jobs()
-
-    def delete_job(self, job_id: str):
-        """Delete a job"""
-        if job_id in self.jobs:
-            del self.jobs[job_id]
-            self._save_jobs()
-
-
-def create_pipeline_config(
-    samples: List[Dict],
-    reference_db: str,
-    output_dir: str,
-    run_trimming: bool = True,
-    run_qc: bool = True,
-    run_alignment: bool = True,
-    run_counting: bool = True,
-    run_de: bool = True,
-    trimming_params: Dict = None,
-    alignment_params: Dict = None,
-    de_params: Dict = None
-) -> Dict:
-    """
-    Create a pipeline configuration for batch processing
-
-    Args:
-        samples: List of sample dictionaries with 'name', 'fastq', 'group'
-        reference_db: Path to reference database
-        output_dir: Output directory
-        run_*: Flags for each pipeline step
-        *_params: Parameters for each step
-
-    Returns:
-        Pipeline configuration dictionary
-    """
-    return {
-        'samples': samples,
-        'reference_db': reference_db,
-        'output_dir': output_dir,
-        'steps': {
-            'trimming': run_trimming,
-            'qc': run_qc,
-            'alignment': run_alignment,
-            'counting': run_counting,
-            'de_analysis': run_de
-        },
-        'parameters': {
-            'trimming': trimming_params or {},
-            'alignment': alignment_params or {},
-            'de': de_params or {}
-        }
-    }
+def jobs_folder() -> Path:
+    return Path(config.paths.jobs_dir)
 
 
 def render_batch_page():
-    """Render the batch processing page"""
-    st.header("⚡ Batch Processing")
-
-    st.markdown("""
-    Run multiple analyses in batch mode or process entire pipelines automatically.
-    """)
-    st.warning("This page is not finished: jobs are stored but not run. To process many samples automatically, use "
-               "the [command line](https://github.com/osman12345/sRNAtlas/blob/main/docs/COMMAND_LINE.md).")
-
-    # Initialize batch processor
-    if 'batch_processor' not in st.session_state:
-        st.session_state.batch_processor = BatchProcessor()
-
-    processor = st.session_state.batch_processor
-
-    tab1, tab2, tab3 = st.tabs([
-        "🚀 New Batch",
-        "📋 Job Queue",
-        "📊 Results"
-    ])
-
-    with tab1:
-        render_new_batch(processor)
-
-    with tab2:
-        render_job_queue(processor)
-
-    with tab3:
-        render_batch_results(processor)
-
-
-def render_new_batch(processor: BatchProcessor):
-    """Render new batch job creation"""
-    st.subheader("Create New Batch Job")
-
-    job_type = st.selectbox(
-        "Job Type",
-        options=[
-            "Full Pipeline",
-            "Trimming Only",
-            "Alignment Only",
-            "DE Analysis Only",
-            "Multi-comparison DE"
-        ]
-    )
-
-    if job_type == "Full Pipeline":
-        render_full_pipeline_config(processor)
-    elif job_type == "Trimming Only":
-        render_trimming_batch_config(processor)
-    elif job_type == "Alignment Only":
-        render_alignment_batch_config(processor)
-    elif job_type == "DE Analysis Only":
-        render_de_batch_config(processor)
-    else:
-        render_multi_comparison_config(processor)
-
-
-def render_full_pipeline_config(processor: BatchProcessor):
-    """Render full pipeline configuration"""
-    st.markdown("### Full Pipeline Configuration")
-
-    st.markdown("""
-    Run the complete sRNA-seq pipeline:
-    **Trimming → QC → Alignment → Counting → DE Analysis**
-    """)
-
-    # Sample sheet upload
-    st.markdown("#### 1. Sample Sheet")
-
-    sample_sheet_example = """SampleID,FASTQ,Group,Replicate
-Control_1,/path/to/control_1.fastq.gz,Control,1
-Control_2,/path/to/control_2.fastq.gz,Control,2
-Control_3,/path/to/control_3.fastq.gz,Control,3
-Treatment_1,/path/to/treatment_1.fastq.gz,Treatment,1
-Treatment_2,/path/to/treatment_2.fastq.gz,Treatment,2
-Treatment_3,/path/to/treatment_3.fastq.gz,Treatment,3"""
-
-    with st.expander("Sample Sheet Format"):
-        st.code(sample_sheet_example, language="csv")
-
-    sample_file = st.file_uploader(
-        "Upload Sample Sheet (CSV)",
-        type=['csv', 'tsv', 'txt']
-    )
-
-    samples = []
-    if sample_file:
-        content = sample_file.getvalue().decode('utf-8')
-        sep = '\t' if '\t' in content.split('\n')[0] else ','
-        sample_file.seek(0)
-        sample_df = pd.read_csv(sample_file, sep=sep)
-
-        st.dataframe(sample_df, width="stretch")
-
-        # Validate required columns
-        required = ['SampleID', 'Group']
-        if all(col in sample_df.columns for col in required):
-            samples = sample_df.to_dict('records')
-            st.success(f"✅ Loaded {len(samples)} samples")
-        else:
-            st.error(f"Missing required columns: {required}")
-
-    # Reference database
-    st.markdown("#### 2. Reference Database")
-
-    available_refs = st.session_state.get('available_indices', [])
-
-    if available_refs:
-        reference = st.selectbox(
-            "Select Reference Database",
-            options=available_refs
-        )
-    else:
-        reference = st.text_input(
-            "Reference Database Path",
-            help="Path to Bowtie index prefix"
-        )
-
-    # Pipeline steps
-    st.markdown("#### 3. Pipeline Steps")
-
-    col1, col2 = st.columns(2)
-
-    with col1:
-        run_trimming = st.checkbox("Adapter Trimming", value=True)
-        run_qc = st.checkbox("Quality Control", value=True)
-        run_alignment = st.checkbox("Alignment", value=True)
-
-    with col2:
-        run_counting = st.checkbox("Read Counting", value=True)
-        run_de = st.checkbox("DE Analysis", value=True)
-
-    # Parameters
-    st.markdown("#### 4. Parameters")
-
-    with st.expander("Trimming Parameters"):
-        adapter_3 = st.text_input(
-            "3' Adapter",
-            value="TGGAATTCTCGGGTGCCAAGG"
-        )
-        min_length = st.slider("Min Length", 10, 30, 18)
-        max_length = st.slider("Max Length", 25, 50, 35)
-
-    # Validate trimming parameters
-    if min_length > max_length:
-        st.error(f"⚠️ Min length ({min_length}) cannot be greater than max length ({max_length}). Please adjust.")
-
-    # Validate adapter sequence
-    if adapter_3:
-        valid_nucleotides = set('ATCGNatcgnURYSWKMBDHVuryswkmbdhv')
-        invalid_chars = set(adapter_3) - valid_nucleotides
-        if invalid_chars:
-            st.error(f"⚠️ Adapter contains invalid nucleotide characters: {invalid_chars}")
-
-    with st.expander("Alignment Parameters"):
-        mismatches = st.slider("Mismatches", 0, 3, 1)
-        multi_alignments = st.slider("Max Multi-alignments", 1, 50, 10)
-
-    with st.expander("DE Analysis Parameters"):
-        fdr_threshold = st.slider("FDR Threshold", 0.01, 0.20, 0.05)
-        lfc_threshold = st.slider("LFC Threshold", 0.0, 2.0, 0.585)
-
-    # Output directory
-    st.markdown("#### 5. Output")
-
-    output_dir = st.text_input(
-        "Output Directory",
-        value=str(Path(config.paths.output_dir) / "batch_results")
-    )
-
-    # Create job
-    st.divider()
-
-    if st.button("🚀 Submit Batch Job", type="primary", width="stretch"):
-        if not samples:
-            st.error("Please upload a sample sheet")
-            return
-
-        if not reference:
-            st.error("Please specify a reference database")
-            return
-
-        # Validate parameters before submission
-        if min_length > max_length:
-            st.error(f"Invalid parameters: min_length ({min_length}) > max_length ({max_length})")
-            return
-
-        if adapter_3:
-            valid_nucleotides = set('ATCGNatcgnURYSWKMBDHVuryswkmbdhv')
-            if set(adapter_3) - valid_nucleotides:
-                st.error("Invalid adapter sequence. Only nucleotide characters are allowed.")
-                return
-
-        # Create pipeline config
-        pipeline_config = create_pipeline_config(
-            samples=samples,
-            reference_db=reference,
-            output_dir=output_dir,
-            run_trimming=run_trimming,
-            run_qc=run_qc,
-            run_alignment=run_alignment,
-            run_counting=run_counting,
-            run_de=run_de,
-            trimming_params={
-                'adapter_3': adapter_3,
-                'min_length': min_length,
-                'max_length': max_length
-            },
-            alignment_params={
-                'mismatches': mismatches,
-                'max_alignments': multi_alignments
-            },
-            de_params={
-                'fdr_threshold': fdr_threshold,
-                'lfc_threshold': lfc_threshold
-            }
-        )
-
-        # Create job
-        job = processor.create_job(
-            job_type='full_pipeline',
-            parameters=pipeline_config,
-            input_files=[s.get('FASTQ', s.get('SampleID')) for s in samples]
-        )
-
-        st.success(f"✅ Created batch job: {job.job_id}")
-        st.info("Go to Job Queue tab to monitor progress")
-
-
-def render_trimming_batch_config(processor: BatchProcessor):
-    """Render trimming batch configuration"""
-    st.markdown("### Batch Trimming Configuration")
-
-    # Upload multiple FASTQ files
-    fastq_files = st.file_uploader(
-        "Upload FASTQ Files",
-        type=['fastq', 'fq', 'gz'],
-        accept_multiple_files=True
-    )
-
-    if fastq_files:
-        st.info(f"Selected {len(fastq_files)} files")
-
-        # Adapter settings
-        adapter_3 = st.text_input("3' Adapter", value="TGGAATTCTCGGGTGCCAAGG")
-
-        col1, col2 = st.columns(2)
-        with col1:
-            min_length = st.slider("Min Length", 10, 30, 18)
-        with col2:
-            max_length = st.slider("Max Length", 25, 50, 35)
-
-        # Validate parameters
-        if min_length > max_length:
-            st.error(f"Min length ({min_length}) cannot exceed max length ({max_length})")
-
-        if st.button("🚀 Submit Trimming Job", type="primary"):
-            if min_length > max_length:
-                st.error("Fix: min_length must be <= max_length")
-                return
-            job = processor.create_job(
-                job_type='trimming',
-                parameters={
-                    'adapter_3': adapter_3,
-                    'min_length': min_length,
-                    'max_length': max_length
-                },
-                input_files=[f.name for f in fastq_files]
-            )
-            st.success(f"✅ Created job: {job.job_id}")
-
-
-def render_alignment_batch_config(processor: BatchProcessor):
-    """Render alignment batch configuration"""
-    st.markdown("### Batch Alignment Configuration")
-
-    # Upload FASTQ files
-    fastq_files = st.file_uploader(
-        "Upload FASTQ Files",
-        type=['fastq', 'fq', 'gz'],
-        accept_multiple_files=True,
-        key="align_fastq"
-    )
-
-    # Reference selection
-    reference = st.text_input("Reference Database Path")
-
-    # Alignment parameters
-    col1, col2 = st.columns(2)
-    with col1:
-        mismatches = st.slider("Mismatches", 0, 3, 1)
-    with col2:
-        multi_alignments = st.slider("Max Multi-alignments", 1, 50, 10)
-
-    if fastq_files and reference:
-        if st.button("🚀 Submit Alignment Job", type="primary"):
-            job = processor.create_job(
-                job_type='alignment',
-                parameters={
-                    'reference': reference,
-                    'mismatches': mismatches,
-                    'max_alignments': multi_alignments
-                },
-                input_files=[f.name for f in fastq_files]
-            )
-            st.success(f"✅ Created job: {job.job_id}")
-
-
-def render_de_batch_config(processor: BatchProcessor):
-    """Render DE analysis batch configuration"""
-    st.markdown("### Batch DE Analysis Configuration")
-
-    # Upload count matrix
-    count_file = st.file_uploader(
-        "Upload Count Matrix (CSV)",
-        type=['csv', 'tsv', 'txt']
-    )
-
-    # Upload metadata
-    meta_file = st.file_uploader(
-        "Upload Sample Metadata (CSV)",
-        type=['csv', 'tsv', 'txt']
-    )
-
-    if count_file and meta_file:
-        # Load and preview
-        counts = pd.read_csv(count_file, index_col=0)
-        metadata = pd.read_csv(meta_file)
-
-        st.write("Count Matrix:", counts.shape)
-        st.write("Metadata:", metadata.shape)
-
-        # DE parameters
-        design_factor = st.selectbox(
-            "Design Factor",
-            options=metadata.columns.tolist()
-        )
-
-        fdr_threshold = st.slider("FDR Threshold", 0.01, 0.20, 0.05)
-
-        if st.button("🚀 Submit DE Job", type="primary"):
-            job = processor.create_job(
-                job_type='de_analysis',
-                parameters={
-                    'design_factor': design_factor,
-                    'fdr_threshold': fdr_threshold
-                },
-                input_files=[count_file.name, meta_file.name]
-            )
-            st.success(f"✅ Created job: {job.job_id}")
-
-
-def render_multi_comparison_config(processor: BatchProcessor):
-    """Render multi-comparison DE configuration"""
-    st.markdown("### Multi-Comparison DE Analysis")
-
-    st.markdown("""
-    Run multiple DE comparisons in one batch job.
-    Useful for time-series or multi-condition experiments.
-    """)
-
-    # Upload files
-    count_file = st.file_uploader(
-        "Count Matrix",
-        type=['csv', 'tsv'],
-        key="multi_counts"
-    )
-
-    meta_file = st.file_uploader(
-        "Metadata",
-        type=['csv', 'tsv'],
-        key="multi_meta"
-    )
-
-    if count_file and meta_file:
-        metadata = pd.read_csv(meta_file)
-
-        # Select factor
-        factor = st.selectbox(
-            "Comparison Factor",
-            options=metadata.columns.tolist()
-        )
-
-        groups = metadata[factor].unique().tolist()
-
-        # Define comparisons
-        st.markdown("#### Define Comparisons")
-
-        comparisons = []
-        n_comparisons = st.number_input("Number of Comparisons", 1, 10, 1)
-
-        for i in range(int(n_comparisons)):
-            col1, col2 = st.columns(2)
-            with col1:
-                treatment = st.selectbox(
-                    f"Treatment {i+1}",
-                    options=groups,
-                    key=f"treat_{i}"
-                )
-            with col2:
-                control = st.selectbox(
-                    f"Control {i+1}",
-                    options=groups,
-                    key=f"ctrl_{i}"
-                )
-
-            comparisons.append({
-                'name': f"{treatment}_vs_{control}",
-                'treatment': treatment,
-                'control': control
-            })
-
-        if st.button("🚀 Submit Multi-Comparison Job", type="primary"):
-            job = processor.create_job(
-                job_type='multi_comparison',
-                parameters={
-                    'factor': factor,
-                    'comparisons': comparisons,
-                    'fdr_threshold': 0.05
-                },
-                input_files=[count_file.name, meta_file.name]
-            )
-            st.success(f"✅ Created job: {job.job_id}")
-
-
-def render_job_queue(processor: BatchProcessor):
-    """Render job queue view"""
-    st.subheader("Job Queue")
-
-    # Refresh button
-    if st.button("🔄 Refresh"):
-        st.rerun()
-
-    jobs = processor.list_jobs()
-
-    if not jobs:
-        st.info("No jobs in queue")
+    """Render the batch page"""
+    st.header("⚡ Batch")
+    st.markdown("Runs the whole analysis of many samples in one go: **trimming, alignment, counting and differential "
+                "expression**. Jobs run in the background, one after the other. You can close the browser and come back later.")
+    if importlib.util.find_spec('snakemake') is None:
+        st.error("This page needs Snakemake. Install it with `pip install -r requirements.txt`, then start the app again.")
         return
+    new, existing = st.tabs(["🚀 New job", "📋 Jobs"])
+    with new:
+        render_new_job()
+    with existing:
+        render_jobs()
 
-    # Summary
-    col1, col2, col3, col4 = st.columns(4)
 
-    pending = sum(1 for j in jobs if j.status == JobStatus.PENDING)
-    running = sum(1 for j in jobs if j.status == JobStatus.RUNNING)
-    completed = sum(1 for j in jobs if j.status == JobStatus.COMPLETED)
-    failed = sum(1 for j in jobs if j.status == JobStatus.FAILED)
+# New job
 
-    with col1:
-        st.metric("Pending", pending)
-    with col2:
-        st.metric("Running", running)
-    with col3:
-        st.metric("Completed", completed)
-    with col4:
-        st.metric("Failed", failed)
+def stem(file: Path) -> str:
+    """Sample name in a file name"""
+    name = Path(file).name
+    for ending in READS:
+        if name.lower().endswith(ending):
+            name = name[:-len(ending)]
+            break
+    return name.removesuffix('_trimmed')
 
-    # Job list
-    st.divider()
 
-    for job in jobs:
-        status_emoji = {
-            JobStatus.PENDING: "⏳",
-            JobStatus.RUNNING: "🔄",
-            JobStatus.COMPLETED: "✅",
-            JobStatus.FAILED: "❌",
-            JobStatus.CANCELLED: "🚫"
+def first_read(file: Path) -> str:
+    """Name of the first read, which is the same in both files of a pair"""
+    try:
+        with (gzip.open if file.name.lower().endswith('.gz') else open)(file, 'rt', errors='replace') as reads:
+            return re.sub(r"/[12]$", "", (reads.readline().split() or [""])[0])
+    except (OSError, EOFError):
+        return ""
+
+
+def second_reads(files: List[Path]) -> List[bool]:
+    """Whether a file holds read 2 of a pair that is complete"""
+    known = {f.name: f for f in files}
+    pair = re.compile(r"([_.]R?)2((?:_001)?\.f(?:ast)?q(?:\.gz)?)$", re.IGNORECASE)
+    found = []
+    for file in files:
+        mate = known.get(pair.sub(r"\g<1>1\g<2>", file.name)) if pair.search(file.name) else None
+        # Replicates are often numbered in the same way, but have different reads.
+        found.append(mate is not None and first_read(file) == first_read(mate) != "")
+    return found
+
+
+def choose_reads() -> List[Path]:
+    """FASTQ files of the project or of a folder"""
+    project = [Path(f) for f in st.session_state.get('project_fastq_files') or []]
+    source = st.radio("Reads", [PROJECT, FOLDER], index=0 if project else 1, horizontal=True, key="batch_source")
+    if source == PROJECT:
+        if not project:
+            st.info("This project has no FASTQ files. Add them on the **Project** page, or choose a folder.")
+        missing = [f.name for f in project if not f.is_file()]
+        if missing:
+            st.error(f"These files no longer exist: {', '.join(missing[:5])}. Add them again on the **Project** page.")
+            return []
+        return project
+    text = st.text_input("Folder", key="batch_folder", placeholder=str(Path(config.paths.data_dir) / "my_study"),
+                         help="Full path of a folder with FASTQ files. Nothing is uploaded or copied.")
+    if not text:
+        st.caption("Best for large files: put them in a folder inside the `data` folder of sRNAtlas. To use other "
+                   "folders, see *Batch* on the **Help** page.")
+        return []
+    try:
+        folder = validate_safe_path(Path(text.strip()).expanduser(), must_exist=True)
+        files = sorted(f for f in folder.iterdir() if f.name.lower().endswith(READS)) if folder.is_dir() else []
+    except ValueError:
+        st.error("This folder does not exist, or sRNAtlas may not read it. It can read folders inside its own folder, "
+                 "and those listed in `SRNATLAS_DATA_DIRS`. See *Batch* on the **Help** page.")
+        return []
+    except OSError as error:
+        st.error(f"The folder could not be read: {error.strerror}")
+        return []
+    if not files:
+        st.warning("There are no FASTQ files in this folder.")
+    return files
+
+
+def sample_information(files: List[Path]) -> pd.DataFrame:
+    """Columns that describe the samples, one row per file"""
+    uploaded = st.file_uploader(
+        "Sample table (optional)", type=['csv', 'tsv', 'txt'], key="batch_table",
+        help="A column with the sample names, called sample, SampleID or name, and one column per factor")
+    known = st.session_state.get('sample_metadata')
+    if uploaded:
+        try:
+            known = pd.read_csv(uploaded, sep=None, engine='python', dtype=str)
+        except ValueError as error:
+            st.error(f"The sample table could not be read: {error}")
+    names = [stem(f) for f in files]
+    if known is not None and len(known.columns):
+        table = index_by_sample(known)
+        table.index = [stem(Path(str(i))) for i in table.index]
+        table = table[~table.index.duplicated()]
+        table = table.drop(columns=[c for c in table if str(c).lower() in ('fastq', 'file', 'use', 'sample')])
+        found = [n in table.index for n in names]
+        if any(found) and len(table.columns):
+            if not all(found):
+                st.warning(f"Not in the sample table: {', '.join(n for n, f in zip(names, found) if not f)}")
+            return table.reindex(names).fillna("").astype(str).reset_index(drop=True)
+        if uploaded:
+            st.warning("No sample name in the table matches a file name.")
+    groups = from_names(names)
+    if groups:
+        st.caption("The conditions were taken from the file names. Check them, and correct them in the table if needed.")
+    return pd.DataFrame({'condition': groups or [""] * len(files)})
+
+
+def choose_samples(files: List[Path]) -> pd.DataFrame:
+    """The samples with the names and factors the user gave them"""
+    factors = sample_information(files)
+    second = second_reads(files)
+    if any(second):
+        st.info("Read 2 of paired-end samples is not selected. Read 1 contains the small RNA.")
+    shown = pd.DataFrame({'Use': [not s for s in second], 'Sample': [clean_name(stem(f)) for f in files]})
+    shown = pd.concat([shown, factors, pd.DataFrame({'File': [f.name for f in files]})], axis=1)
+    # A new table must not get the changes that were made in the one before
+    key = pd.util.hash_pandas_object(shown.astype(str)).sum()
+    edited = st.data_editor(
+        shown, hide_index=True, width="stretch", key=f"batch_samples_{key}", disabled=['File'],
+        column_config={'Sample': st.column_config.TextColumn(help="Name used in the results. You can change it.")})
+    edited = edited.assign(path=[str(f) for f in files], Sample=edited['Sample'].fillna("").map(clean_name))
+    edited[list(factors)] = edited[list(factors)].fillna("").astype(str).apply(lambda c: c.str.strip())
+    return edited[edited['Use'].astype(bool)].drop(columns=['Use', 'File'])
+
+
+def formula_names(columns: List[str]) -> Dict[str, str]:
+    """Names of factors that are valid in a design formula"""
+    names: Dict[str, str] = {}
+    for column in columns:
+        name = re.sub(r"\W+", "_", str(column), flags=re.ASCII).strip("_")
+        if not re.match(r"[A-Za-z]\w", name) or name.lower() in ('sample', 'fastq'):
+            name = f"factor_{name}"
+        while name in names.values():
+            name += "_"
+        names[column] = name
+    return names
+
+
+def choose_comparison(samples: pd.DataFrame, factors: Dict[str, str]) -> Optional[Dict]:
+    """The 'de' section of the configuration"""
+    levels = {}
+    for column in factors:
+        sizes = samples.loc[samples[column] != "", column].value_counts()
+        enough = sorted(sizes.index[sizes >= 2])
+        if len(enough) >= 2:
+            levels[column] = enough
+    if not levels:
+        st.info("Groups are not compared, because that needs two groups with at least two samples each. "
+                "Fill in the groups in the table to compare them.")
+        return None
+    if not st.checkbox("Compare two groups", value=True, key="batch_compare"):
+        return None
+    first, second, third, fourth = st.columns(4)
+    factor = first.selectbox("Factor", list(levels), key="batch_factor")
+    groups = levels[factor]
+    control = next((i for i, g in enumerate(groups) if CONTROL.search(g)), 0)
+    reference = second.selectbox("Reference group", groups, index=control, key=f"batch_reference_{factor}_{groups}")
+    test = third.selectbox("Compared with it", [g for g in groups if g != reference], key=f"batch_test_{factor}_{groups}")
+    adjust = fourth.selectbox(
+        "Adjust for", [None, *(c for c in factors if c != factor)], format_func=lambda c: c or "Nothing",
+        key=f"batch_adjust_{factor}", help="A known source of variation, such as batch")
+    if len(groups) > 2:
+        st.caption("When the job has finished, open its results to compare other groups on the **DE Analysis** page.")
+    name = factors[factor]
+    design = f"~{factors[adjust]} + {name}" if adjust else f"~{name}"
+    return {'condition': name, 'reference': reference, 'test': test, 'design': design}
+
+
+def choose_settings() -> tuple:
+    """Sections of the configuration with the settings of every step, and the name of the kit"""
+    names = list(KITS)
+    kit = st.selectbox("Library kit", names, key="batch_kit",
+                       index=names.index(demo.ADAPTER_PRESET) if demo_reads_loaded() else 0)
+    adapter = st.text_input("3' adapter", KITS[kit]['3_adapter'], key=f"batch_adapter_{kit}").strip().upper()
+    if adapter != KITS[kit]['3_adapter'] and kit != "Custom":
+        kit += ", adapter changed"
+    with st.expander("More settings"):
+        a, b, c = st.columns(3)
+        trimming = {
+            'adapter': adapter,
+            'min_length': a.number_input("Shortest read (nt)", 15, 50, 18, key="batch_min_length"),
+            'max_length': b.number_input("Longest read (nt)", 15, 100, 35, key="batch_max_length"),
+            'quality': c.number_input("Quality cutoff", 0, 40, 20, key="batch_quality"),
+            'clip_5p': a.number_input("Random bases at the 5' end", 0, 10, 0, key="batch_clip_5p",
+                                      help="Some kits add random bases next to the adapters. NEXTFLEX v3: 4 and 4."),
+            'clip_3p': b.number_input("Random bases at the 3' end", 0, 10, 0, key="batch_clip_3p"),
         }
-
-        with st.expander(f"{status_emoji[job.status]} {job.job_id} - {job.job_type}"):
-            col1, col2 = st.columns(2)
-
-            with col1:
-                st.write(f"**Status:** {job.status.value}")
-                st.write(f"**Created:** {job.created_at}")
-                if job.started_at:
-                    st.write(f"**Started:** {job.started_at}")
-                if job.completed_at:
-                    st.write(f"**Completed:** {job.completed_at}")
-
-            with col2:
-                st.write(f"**Progress:** {job.progress * 100:.1f}%")
-                st.progress(job.progress)
-                if job.message:
-                    st.write(f"**Message:** {job.message}")
-
-            if job.error:
-                st.error(f"Error: {job.error}")
-
-            # Actions
-            col1, col2, col3 = st.columns(3)
-
-            with col1:
-                if job.status == JobStatus.PENDING:
-                    if st.button("Cancel", key=f"cancel_{job.job_id}"):
-                        processor.cancel_job(job.job_id)
-                        st.rerun()
-
-            with col2:
-                if job.status in [JobStatus.COMPLETED, JobStatus.FAILED, JobStatus.CANCELLED]:
-                    if st.button("Delete", key=f"delete_{job.job_id}"):
-                        processor.delete_job(job.job_id)
-                        st.rerun()
-
-            with col3:
-                if job.status == JobStatus.COMPLETED and job.output_files:
-                    st.write(f"Output: {len(job.output_files)} files")
+        alignment = {
+            'mismatches': a.number_input("Mismatches", 0, 3, config.alignment.mismatches, key="batch_mismatches"),
+            'max_alignments': b.number_input("Alignments per read", 1, 1000, config.alignment.max_alignments,
+                                             key="batch_max_alignments"),
+        }
+        filtering = {
+            'min_cpm': a.number_input("Minimum CPM", 0.0, 1000.0, float(config.counting.min_cpm), key="batch_min_cpm",
+                                      help="miRNAs with fewer counts per million are not compared between groups"),
+            'min_samples': b.number_input("in at least this many samples", 1, 1000, config.counting.min_samples_detected,
+                                          key="batch_min_samples"),
+        }
+    return {'trimming': trimming, 'alignment': alignment, 'filtering': filtering}, kit
 
 
-def render_batch_results(processor: BatchProcessor):
-    """Render batch results view"""
-    st.subheader("Batch Results")
+def problem_with(samples: pd.DataFrame, trimming: Dict) -> str:
+    """Why the job cannot be added, or an empty string"""
+    if samples.empty:
+        return "Select at least one sample."
+    if (samples['Sample'] == "").any() or samples['Sample'].str.lower().duplicated().any():
+        return "Every sample needs its own name."
+    if not re.fullmatch(r"[ACGTURYSWKMBDHVN]+", trimming['adapter']):
+        return "Enter the sequence of the 3' adapter."
+    if trimming['min_length'] > trimming['max_length']:
+        return "The shortest read is longer than the longest."
+    return ""
 
-    completed_jobs = processor.list_jobs(JobStatus.COMPLETED)
 
-    if not completed_jobs:
-        st.info("No completed jobs yet")
+def origin_of(samples: pd.DataFrame) -> Optional[Dict]:
+    """What the session knows about the reads of the project, for the Methods section"""
+    entry = (st.session_state.get('methods_log') or {}).get('data')
+    if not entry:
+        return None
+    known = dict(entry['record']['settings'])
+    files = {name: Path(path) for name, path in zip(samples['Sample'], samples['path'])}
+    if known['source'] == 'upload':
+        return {**known, 'samples': [f.name for f in files.values()]}
+    runs = known['samples']
+    if not all(stem(f) in runs for f in files.values()):
+        return None
+    return {**known, 'samples': {name: runs[stem(f)] for name, f in files.items()}}
+
+
+def render_new_job():
+    """Form for a new job"""
+    message = st.session_state.pop('batch_message', None)
+    if message:
+        st.success(message)
+    sets = {str(s.path): s for s in list_reference_sets(Path(config.paths.reference_dir) / "sets")}
+    if not sets:
+        st.warning("First add a reference set on the **Databases** page.")
         return
 
-    # Select job
-    job_options = {j.job_id: j for j in completed_jobs}
-    selected_id = st.selectbox(
-        "Select Completed Job",
-        options=list(job_options.keys())
-    )
+    st.subheader("1. Samples")
+    files = choose_reads()
+    if not files:
+        return
+    samples = choose_samples(files)
+    factors = formula_names([c for c in samples if c not in ('Sample', 'path')])
 
-    job = job_options[selected_id]
+    st.subheader("2. Reference and library")
+    chosen = st.selectbox("Species", list(sets), index=species_index(sets), format_func=lambda p: sets[p].label,
+                          key="batch_species")
+    settings, kit = choose_settings()
 
-    # Show results
-    st.markdown(f"### Results for {job.job_id}")
+    st.subheader("3. Comparison")
+    comparison = choose_comparison(samples, factors)
 
-    col1, col2 = st.columns(2)
+    st.subheader("4. Start")
+    left, right = st.columns([3, 1])
+    name = left.text_input("Name of the job", st.session_state.get('project_name') or "My analysis", key="batch_name")
+    available = os.cpu_count() or 1
+    cores = right.number_input("Processor cores", 1, available, max(1, available // 2), key="batch_cores",
+                               help="The other cores stay free for the app and your other programs")
+    problem = problem_with(samples, settings['trimming'])
+    if problem:
+        st.warning(problem)
+    if not st.button("🚀 Start job", type="primary", width="stretch", disabled=bool(problem)):
+        return
 
-    with col1:
-        st.write(f"**Type:** {job.job_type}")
-        st.write(f"**Completed:** {job.completed_at}")
+    project = st.session_state.batch_source == PROJECT
+    sheet = samples.rename(columns={'Sample': 'sample', 'path': 'fastq', **factors})
+    sheet = sheet[['sample', 'fastq', *factors.values()]]
+    settings = {'reference': {'set': str(Path(chosen).resolve())}, **settings}
+    if comparison:
+        settings['de'] = comparison
+    try:
+        with st.spinner("Adding the job..."):
+            # Files of the project may be temporary, or removed with "Clear Project Files"
+            job = jobs.create_job(
+                jobs_folder(), name, sheet, settings, int(cores), keep_reads=project, kit=kit, species=sets[chosen].label,
+                organism=sets[chosen].info['name'], reference_set=str(chosen),
+                data=origin_of(samples) if project else None)
+            jobs.start_worker(jobs_folder())
+    except (ValueError, OSError) as error:
+        st.error(f"The job could not be added. {error}")
+        return
+    st.session_state.batch_message = f"**{job.name}** was added. Follow it in the **Jobs** tab."
+    st.rerun()
 
-    with col2:
-        st.write(f"**Input Files:** {len(job.input_files or [])}")
-        st.write(f"**Output Files:** {len(job.output_files or [])}")
 
-    # Output files
-    if job.output_files:
-        st.markdown("#### Output Files")
+# Jobs
 
-        for of in job.output_files:
-            of_path = Path(of)
-            if of_path.exists():
-                col1, col2 = st.columns([3, 1])
-                with col1:
-                    st.text(of_path.name)
-                with col2:
-                    with open(of_path, 'rb') as f:
-                        st.download_button(
-                            "Download",
-                            f.read(),
-                            of_path.name,
-                            key=f"dl_{of}"
-                        )
+def duration(job: jobs.Job) -> str:
+    if not job.started:
+        return ""
+    end = datetime.fromisoformat(job.finished) if job.finished else datetime.now()
+    minutes, seconds = divmod(int((end - datetime.fromisoformat(job.started)).total_seconds()), 60)
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours} h {minutes} min" if hours else f"{minutes} min {seconds} s" if minutes else f"{seconds} s"
 
-    # Results summary
-    if job.results:
-        st.markdown("#### Results Summary")
-        st.json(job.results)
+
+@st.cache_data(max_entries=5, show_spinner=False)
+def results_zip(folder: str, finished: str) -> bytes:
+    """Tables, settings and log of a finished job, without reads and alignments"""
+    folder = Path(folder)
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as archive:
+        for pattern in ('results/counts/*.csv', 'results/de/*.csv', 'results/alignment/*_qc.json', 'results/trimmed/*.json',
+                        'results/provenance.json', 'samples.csv', 'config.yaml', 'run.log'):
+            for file in sorted(folder.glob(pattern)):
+                archive.write(file, file.relative_to(folder))
+    return buffer.getvalue()
+
+
+def open_results(job: jobs.Job) -> None:
+    """Put the results into the session, where the other pages find them"""
+    results = load_results(job.results, job.path / "samples.csv", job.finished)
+    state = st.session_state
+    for key in OTHER_RESULTS:
+        state[key] = None
+    for key in ('annotated_counts', 'sample_stats', 'target_results', 'enrichment_results', 'de_results'):
+        state[key] = None
+    state.project_name, state.organism = job.name, job.info.get('organism')
+    state.sample_metadata = results.samples.drop(columns='fastq').reset_index() if len(results.samples.columns) > 1 else None
+    reads = [job.path / f for f in results.samples['fastq']]
+    state.project_fastq_files = [f for f in reads if f.is_file()]
+    state.project_fastq_names = [f.name for f in state.project_fastq_files]
+    state.project_fastq_dir = None  # these files belong to the job
+    state.trim_stats = results.trimming
+    state.trim_output_files = [Path(f) for f in results.trimming['output_file']]
+    state.trim_output_dir = job.results / "trimmed"
+    state.alignment_results = results.alignment
+    state.alignment_bam_files = [r['bam_file'] for r in results.alignment.values()]
+    state.alignment_output_dir = str(job.results / "alignment")
+    state.alignment_reference_set = job.info['reference_set']
+    state.count_matrix, state.isomir_counts, state.rna_composition = results.counts, results.isomirs, results.rna_types
+    if results.de is not None:
+        state.de_results = {'status': 'success', 'results': {results.comparison: results.de}, 'failed_contrasts': {},
+                            'normalized_counts': results.normalized, 'alpha': 0.05}
+    state.methods_log = log_of_run(results, job.info['kit'], job.info.get('data'))
+
+
+def session_has_results() -> bool:
+    return any(st.session_state.get(k) is not None for k in ('count_matrix', 'de_results'))
+
+
+def show_job(job: jobs.Job) -> None:
+    """One job with what can be done with it"""
+    with st.container(border=True):
+        left, right = st.columns([3, 1])
+        left.markdown(f"**{job.name.replace('*', '')}** · {job.info['samples']} samples · {job.info.get('species', '')}")
+        left.caption(" · ".join(filter(None, (
+            f"Added {datetime.fromisoformat(job.info['created']):%Y-%m-%d %H:%M}", duration(job) and f"took {duration(job)}"
+            if job.finished else job.state == jobs.RUNNING and f"running for {duration(job)}"))))
+        right.markdown("🛑 Stopping" if job.stopping else LABELS[job.state])
+
+        if job.state == jobs.RUNNING:
+            done, total, step = job.progress()
+            st.progress(done / total if total else 0.0, text=f"{done} of {total} steps · {step}" if total else "Starting")
+        elif job.state == jobs.FAILED:
+            st.error(job.error)
+        elif job.state == jobs.INTERRUPTED:
+            st.warning("The job was cut off, for example because the computer was restarted.")
+
+        buttons = st.columns(4)
+        if job.state in jobs.ACTIVE:
+            if buttons[0].button("Stop", key=f"stop_{job.id}", disabled=job.stopping):
+                job.cancel()
+                st.rerun(scope="fragment")
+        else:
+            if job.state == jobs.COMPLETED:
+                if buttons[0].button("📂 Open results", key=f"open_{job.id}", type="primary",
+                                     help="Shows the results on the other pages. Results that are open now are replaced."
+                                     if session_has_results() else "Shows the results on the other pages"):
+                    try:
+                        open_results(job)
+                        st.session_state.batch_opened = job.id
+                    except (OSError, ValueError, KeyError) as error:
+                        st.error(f"The results could not be opened: {error}")
+                    else:
+                        st.rerun()
+                buttons[1].download_button(
+                    "📥 Download", results_zip(str(job.path), job.finished), f"{job.id}.zip", "application/zip",
+                    key=f"download_{job.id}", help="Tables, settings and log as a ZIP file")
+            elif buttons[0].button("▶️ Continue", key=f"retry_{job.id}", help="Steps that were finished are not repeated"):
+                job.retry()
+                jobs.start_worker(jobs_folder())
+                st.rerun()
+            with buttons[2].popover("🗑️ Delete"):
+                st.markdown("Delete this job with its results, trimmed reads and alignments?")
+                if st.button("Yes, delete", key=f"delete_{job.id}", type="primary"):
+                    try:
+                        job.delete()
+                    except ValueError as error:
+                        st.error(str(error))
+                    else:
+                        st.rerun(scope="fragment")
+        if st.session_state.get('batch_opened') == job.id and job.state == jobs.COMPLETED:
+            st.success("The results are open. See **Counting**, **DE Analysis**, **Targets** and **Reports**. "
+                       "Save them as a project on the **Project** page.")
+        log = job.log()
+        if log:
+            with st.expander("Log"):
+                st.code("\n".join(log.splitlines()[-200:]), language="text", height=300)
+
+
+def render_jobs():
+    """All jobs. Looks again by itself while some are active"""
+    was_active = any(j.state in jobs.ACTIVE for j in jobs.list_jobs(jobs_folder()))
+
+    @st.fragment(run_every=LOOK_AGAIN if was_active else None)
+    def show():
+        found = jobs.list_jobs(jobs_folder())
+        active = any(j.state in jobs.ACTIVE for j in found)
+        if was_active and not active:
+            st.rerun()  # stop looking
+        if active:
+            jobs.start_worker(jobs_folder())  # when it was stopped, for example by a restart
+        if not found:
+            st.info("No jobs yet. Add one in the **New job** tab.")
+        for job in found:
+            show_job(job)
+
+    show()

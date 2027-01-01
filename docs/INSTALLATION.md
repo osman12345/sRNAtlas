@@ -66,11 +66,13 @@ Then click *Load demo* on the Home page and follow the [Quick Start](QUICK_START
 
 - **Disk:** allow several times the size of your FASTQ files. Trimmed reads and alignments are stored too.
 - **Temporary files:** trimmed reads go to the temporary folder of the system. If that is small or in memory, start the app with `TMPDIR=/path/to/large/folder`.
-- **Processor:** trimming and alignment use several cores. Set the number on the Trimming and Alignment pages.
+- **Processor:** trimming and alignment use several cores. Set the number on the Trimming, Alignment and Batch pages.
 
 ## Use on a server
 
-sRNAtlas has no login. Anyone who can reach the address can use it, and all users share the same output folder. Use it on a trusted network or behind a proxy with a login.
+sRNAtlas has no login. Anyone who can reach the address can use it, and all users share the same output folder and see the same jobs. Use it on a trusted network or behind a proxy with a login.
+
+The Batch page runs one job at a time. Jobs are kept in the `jobs` folder. Restarting the service or container stops the job that is running. Click **Continue** on the *Jobs* tab afterwards.
 
 ## Update
 
@@ -88,6 +90,7 @@ With Docker: `git pull && docker compose up -d --build`
 | `bowtie: command not found` | Activate the environment: `conda activate srnatlas` |
 | `No module named 'pysam'` | `pip install pysam`, in the same environment |
 | `No matching distribution found for pydeseq2` | Python is older than 3.11. Make a new environment |
+| `This page needs Snakemake` | `pip install -r requirements.txt`, then start the app again |
 | `Port 8501 is already in use` | `streamlit run app/main.py --server.port 8502` |
 
 For other problems, open an [issue](https://github.com/osman12345/sRNAtlas/issues).
