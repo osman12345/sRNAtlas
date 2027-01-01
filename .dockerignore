@@ -33,10 +33,10 @@ Dockerfile*
 docker-compose*
 .docker
 
-# Documentation
+# Documentation (the Help page shows docs/*.md)
 *.md
 !README.md
-docs
+docs/tutorials
 
 # Tests (optional - remove if you want tests in container)
 tests

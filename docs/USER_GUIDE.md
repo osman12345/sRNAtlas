@@ -1,337 +1,296 @@
 # sRNAtlas User Guide
 
-Comprehensive Small RNA-seq Analysis Platform
+This guide is also shown in the app, on the **Help** page. To install sRNAtlas, see
+[INSTALLATION.md](https://github.com/osman12345/sRNAtlas/blob/main/docs/INSTALLATION.md).
 
-## Table of Contents
+## Pages
 
-1. [Introduction](#introduction)
-2. [Getting Started](#getting-started)
-3. [Analysis Pipeline](#analysis-pipeline)
-4. [Module Reference](#module-reference)
-5. [Best Practices](#best-practices)
-6. [Troubleshooting](#troubleshooting)
+The pages are in the order of a normal analysis. Each page finds the results of the one before it.
 
----
+### Project
 
-## Introduction
+- **Data Upload:** add your own FASTQ files (`.fastq`, `.fq`, `.gz`), up to 2 GB per file, or import a published study.
+- **Import from Public Repository:** enter an accession from GEO (`GSE`, `GSM`), SRA, ENA, DDBJ (`PRJNA`, `SRP`, `SRX`, `SRR`) or ArrayExpress (`E-MTAB`). Choose the samples, and all reads or only the first 1 or 5 million.
+- **Conditions** are detected from the study metadata, or else from the sample names. Check them in the table before you import, and correct them if needed.
+- **Save and Load:** a project file (`.srna`) keeps the counts, results, sample table and recorded settings. It does not hold the FASTQ and BAM files.
+- **Export:** a ZIP file with the result tables, the sample table, the methods text and the project file.
 
-sRNAtlas is a web-based platform for comprehensive small RNA sequencing (sRNA-seq) analysis. It provides an intuitive interface for processing raw sequencing data through to differential expression and functional enrichment analysis.
+Save your project before you close the browser tab. Results that are not saved are lost.
 
-### Key Features
+### Quality Control
 
-- **Multi-organism support**: Plants and animals via miRBase and RNAcentral
-- **Complete pipeline**: From raw FASTQ to functional enrichment
-- **Adapter trimming**: Cutadapt integration with common presets
-- **Optimized alignment**: Bowtie v1 for short read mapping
-- **Robust statistics**: pyDESeq2 for differential expression
-- **Target prediction**: psRNATarget (plants), miRanda (animals)
-- **Batch processing**: Automate full pipeline runs
-- **Project management**: Save and restore analysis sessions
-- **QC Scorecard**: Traffic-light quality assessment with outlier detection
-- **Provenance tracking**: Full reproducibility with YAML/JSON export
-- **isomiR analysis**: Differential usage and arm switching detection
-- **Performance caching**: Fast repeat analyses with Streamlit caching
+Shows read length, base quality, GC content and adapter content of the raw reads. Quality is measured on the first 100,000 reads of each file, and contamination on the first 50,000. The page asks for a project name first.
 
-### Supported RNA Types
+The scorecard marks each sample:
 
-| RNA Type | Size Range | Description |
-|----------|-----------|-------------|
-| miRNA | 18-25 nt | MicroRNAs - gene expression regulators |
-| siRNA | 20-24 nt | Small interfering RNAs |
-| piRNA | 24-32 nt | PIWI-interacting RNAs |
-| tRNA fragments | 28-36 nt | Transfer RNA-derived fragments |
-
----
-
-## Getting Started
-
-### System Requirements
-
-- Python 3.9+
-- 8+ GB RAM recommended
-- External tools: Bowtie, Samtools, Cutadapt
-
-### Quick Start
-
-1. **Create Project**: Set up project name and organism
-2. **Add Data**: Upload FASTQ files, or import a published study by its accession (for example `GSE47602`)
-3. **Quality Control**: Assess read quality
-4. **Trim Adapters**: Remove adapter sequences
-5. **Build Reference**: Download and index reference database
-6. **Align Reads**: Map to reference with Bowtie
-7. **Post-Alignment QC**: Verify alignment quality
-8. **Count Reads**: Generate count matrix
-9. **DE Analysis**: Identify differential expression
-10. **Functional Analysis**: GO/pathway enrichment
-
----
-
-## Analysis Pipeline
-
-### Pipeline Overview
-
-```
-Raw FASTQ → QC → Trimming → Alignment → Post-Align QC → Counting → DE → Enrichment
-```
-
-### Step 1: Quality Control
-
-Pre-alignment quality assessment:
-- Total read counts
-- Read length distribution
-- Quality score profiles
-- GC content analysis
-- Adapter content detection
-- Contamination screening
-
-**Key metrics to check:**
-- Mean quality score > 30
-- GC content 40-60%
-- Clear size peak (21-23 nt for miRNA)
-
-### Step 2: Adapter Trimming
-
-Remove sequencing adapters and filter reads:
-- Supported adapters: Illumina TruSeq, NEBNext, QIAseq
-- Custom adapter sequences supported
-- Length filtering (default: 18-35 nt)
-- Quality trimming
-
-**Recommended settings:**
-- Min length: 18 nt (captures mature miRNAs)
-- Max length: 35 nt (includes piRNAs)
-- Quality cutoff: 20
-
-### Step 3: Reference Database
-
-Set up alignment reference:
-- **miRBase**: Curated miRNA sequences
-- **RNAcentral**: Comprehensive ncRNA database
-- **Custom FASTA**: Your own sequences
-
-After downloading, build Bowtie index before alignment.
-
-### Step 4: Alignment
-
-Map reads using Bowtie (optimized for small RNA):
-- Uses `-v` mode for exact mismatch control
-- Best-stratum alignment for multi-mappers
-- Configurable multi-mapping handling
-
-**Default parameters:**
-- Mismatches: 1
-- Report up to 10 alignments
-- Best mode + Strata enabled
-
-### Step 5: Post-Alignment QC
-
-Assess alignment quality:
-- Mapping rate (target: >50%)
-- Unique vs multi-mapped reads
-- Strand distribution
-- 5' nucleotide bias (U enrichment indicates miRNA)
-- RNA type composition by length
-
-### Step 6: Read Counting
-
-Generate count matrices:
-- Counts per reference sequence
-- Multi-mapper handling options
-- Export as CSV for downstream analysis
-
-### Step 7: Differential Expression
-
-Compare conditions with pyDESeq2:
-- Normalized counts
-- Log2 fold changes
-- Statistical testing with FDR correction
-- Visualization: MA plot, volcano plot, heatmap
-
-### Step 8: Functional Enrichment
-
-Identify enriched pathways:
-- Gene Ontology (BP, MF, CC)
-- KEGG pathways
-- miRNA target prediction
-
----
-
-## Module Reference
-
-### Project Module
-Organize your analysis: Create/name projects, upload FASTQ files or import them from GEO, SRA, ENA, DDBJ and ArrayExpress by accession, set organism and metadata, save/load project sessions.
-
-### Quality Control Module
-Tabs: Upload Data, Read Statistics, Size Distribution, Contamination Check
-
-### Trimming Module
-Adapter removal with Cutadapt: Preset adapter sequences, custom adapter input, length and quality filtering.
-
-### Databases Module
-Reference management: Download from miRBase/RNAcentral, upload custom FASTA, build Bowtie indexes.
-
-### Alignment Module
-Bowtie alignment: Configure mismatch parameters, multi-mapping options, output BAM files.
-
-### Post-Alignment QC Module
-Alignment quality: Mapping statistics, length distributions, 5' nucleotide bias, RNA composition.
-
-### Counting Module
-Read quantification: Per-feature counting, count matrix export.
-
-**Multi-mapper Counting Modes:**
-- **All alignments**: Count every alignment (default)
-- **Unique only**: Count only reads with NH=1
-- **Fractional**: Weight each alignment by 1/n (where n = number of alignments)
-- **Primary only**: Count only primary alignments (SAM flag)
-
-### DE Analysis Module
-Differential expression: Sample metadata input, pyDESeq2 analysis, visualization.
-
-### Target Prediction Module
-miRNA targets with multiple algorithms:
-
-**For Plants:**
-- **psRNATarget** (API): Well-established plant target prediction
-- **Local Seed Matching**: Fast algorithm based on seed complementarity
-
-**For Animals:**
-- **miRanda**: Thermodynamics-based algorithm with score/energy thresholds
-- **Local Seed Matching**: Fallback when miRanda not installed
-
-**Parameters:**
-- Score threshold (miRanda): Minimum alignment score (default: 140)
-- Energy threshold (miRanda): Maximum free energy (default: -20 kcal/mol)
-- Strict seed pairing: Require perfect seed complementarity
-
-### GO/Pathway Module
-Functional enrichment: GO term analysis, KEGG pathway enrichment.
-
-### Batch Module
-Pipeline automation: Configure full pipeline, process multiple samples.
-
-### Reports Module
-Generate reports: HTML summaries, figure export, ZIP archives.
-
-The **Methods** tab and the report describe every analysis you ran: settings, commands, reference sources, software versions and literature references. The text is written from the settings that were used, so it stays correct when you change a setting afterwards. A note appears when a result is based on an earlier run of a step, or when its settings were not recorded.
-
-**Provenance Tracking Tab:**
-- Records all pipeline parameters and tool versions
-- Tracks file checksums (MD5) for reproducibility
-- Exports as YAML or JSON format
-- Shows Python package versions
-- Automatically tracks each analysis step
-
-### isomiR Module (Advanced)
-
-**Differential Usage Tab:**
-Compare isomiR ratios between conditions to identify processing changes.
-- Define sample groups (from metadata or manually)
-- Statistical testing with FDR correction
-- Visualization of top differential isomiRs
-
-**Arm Switching Tab:**
-Detect changes in 5p/3p arm dominance between conditions.
-- Automatic detection of 5p/3p miRNA pairs
-- T-test on log-transformed ratios
-- Identifies statistically significant arm switches
-
-### QC Scorecard
-
-Traffic-light quality assessment for each sample:
-
-| Status | Meaning |
-|--------|---------|
-| ✅ OK | Metric within acceptable range |
-| ⚠️ WARNING | Metric approaching threshold |
-| ❌ CRITICAL | Metric outside acceptable range |
-
-**Default Thresholds:**
 | Metric | Warning | Critical |
-|--------|---------|----------|
-| Total Reads | < 1M | < 100K |
-| Mean Quality | < 28 | < 20 |
-| Alignment Rate | < 50% | < 20% |
-| rRNA % | > 10% | > 30% |
+|---|---|---|
+| Mean quality | below 25 | below 20 |
+| Adapter content | above 30% | above 60% |
+| Aligned reads | below 50% | below 20% |
 
-**Multi-sample Outlier Detection:**
-- MAD (Median Absolute Deviation) based detection
-- PCA clustering for batch effect visualization
-- Overlay distribution plots
+- Adapters in raw small RNA reads are normal, because the RNA is shorter than the read. Trimming removes them.
+- After trimming, a good miRNA library has a peak at 21 to 23 nt.
+- With several samples, the page also looks for outliers.
 
----
+### Trimming
 
-## Best Practices
+Removes adapters with Cutadapt and keeps reads of a chosen length.
 
-### Quality Thresholds
+1. Choose the sequencing platform and the library kit. If your kit is not listed, choose *Custom* and enter the 3' adapter.
+2. Check the lengths and the quality cutoff.
+3. Click **Run Trimming**. The *Results* tab shows how many reads had the adapter and how many were kept.
 
-| Metric | Good | Acceptable | Review |
-|--------|------|------------|--------|
-| Trim pass rate | >70% | 50-70% | <50% |
-| Alignment rate | >70% | 30-70% | <30% |
-| Unique mapping | >50% | 30-50% | <30% |
+Trimmed files are temporary. Download them from the *Results* tab if you want to keep them.
 
----
+### Databases
 
-## Troubleshooting
+Builds the reference that reads are aligned to.
 
-### 0 reads after trimming
-- Wrong adapter sequence selected
-- Files already trimmed
-- Try different adapter presets
+- **Reference sets** (recommended): human, mouse and zebrafish. A set holds the miRNAs of miRBase 23.1 and other RNAs (rRNA, tRNA, snoRNA, snRNA, Y RNA and more) from Ensembl, NCBI and GtRNAdb.
+- **Another species:** enter its miRBase code, for example `rno` for rat or `ath` for Arabidopsis. This set holds miRNAs only, so fragments of tRNA or rRNA may be counted as miRNAs.
+- **Your own miRNA files:** hairpins, mature miRNAs and, if you have them, other RNAs.
+- **Single FASTA:** any sequences, counted one by one, without isomiRs or RNA types.
 
-### 0% alignment rate
-- Wrong reference organism
-- Index not built
-- Verify organism selection and build Bowtie index
+Use the same set for a whole project, because miRNA names and sequences differ between miRBase releases.
 
-### Low alignment rate (<30%)
-- rRNA contamination
-- Novel small RNAs not in reference
-- Run contamination check
+### Alignment
 
----
+Aligns reads with Bowtie 1. Choose the reference in *Setup*, then click **Start Alignment**.
 
-## Citation
+With a reference set, each read is given to the first of these that it matches:
 
-If you use sRNAtlas in your research, please cite:
+1. a miRNA hairpin, without mismatches
+2. another RNA, without mismatches
+3. a miRNA hairpin, with mismatches
+4. another RNA, with mismatches
 
+This keeps tRNA and rRNA fragments from being reported as miRNAs. The app reuses finished samples when the reads, reference and settings are the same.
+
+### Post-Align QC
+
+Shows mapping rate, strand, read length, first nucleotide and RNA types of the aligned reads. Reads should come from the sense strand: 90% or more passes. Bowtie 1 gives every aligned read the same mapping quality (255), so this value says nothing about the alignment.
+
+### Counting
+
+- **After alignment to a reference set:** click **Count miRNAs**. Reads are counted per mature miRNA, isomiRs included. The page also shows the reads of each RNA type.
+- **After alignment to a single FASTA:** choose how to count reads with several alignments, then click **Generate Count Matrix**.
+- **Your own counts:** upload a table instead.
+- **Filtering:** removes miRNAs with low counts. Nothing is removed until you click **Apply Filter**.
+
+### DE Analysis
+
+Compares groups of samples with pyDESeq2.
+
+1. In *Setup*, check the counts and the sample table. Upload a table if you have none.
+2. In *Run Analysis*, choose the factor to compare, for example `condition`, and the reference group.
+3. If samples were processed in batches, choose the batch column under *Adjust for*.
+4. Click **Run Differential Expression Analysis**.
+
+Every group needs at least two samples, and three or more is better. The page has volcano and MA plots, PCA, sample correlation and a heatmap. For the demo, *Demo vs paper* compares your result with the publication.
+
+### Novel miRNA
+
+Lists frequent sequences among the reads that did not align, ranked by read count. It does not check for a hairpin or a position in the genome. The sequences are candidates to study further, not evidence of new miRNAs.
+
+### isomiR
+
+- **isomiR detection:** groups the different sequences of each RNA. It is descriptive and has no statistical test. For counts per isomiR, download *isomiR counts* on the Counting page.
+- **Arm Switching:** compares the ratio of the 5p and 3p forms between two groups.
+- **Differential Usage** is switched off in the app. Use the command line instead.
+
+### Targets
+
+Predicts the genes that your miRNAs regulate.
+
+| Method | For |
+|---|---|
+| TargetScan | Human, mouse and zebrafish. Published predictions, nothing to upload |
+| Seed sites | Any animal. Searches 3' UTR sequences that you upload |
+| miRanda | Any animal, with your own 3' UTR sequences. miRanda must be installed |
+| psRNATarget | Plants. The page prepares the sequences for the psRNATarget website |
+
+TargetScan scores are negative, and a lower score means a stronger effect. The default limit of -0.2 is a starting point. TargetScan itself recommends no single limit.
+
+### GO/Pathway
+
+Tests whether the target genes share functions (GO) or pathways (KEGG), with g:Profiler. Choose a few miRNAs at a time: many miRNAs together target most genes, and then nothing stands out. With TargetScan, the targets are compared with all genes that have a prediction.
+
+The list of genes is sent to the g:Profiler website.
+
+### Batch
+
+This page is not finished. It stores jobs but does not run them. To process many samples automatically, use the command line:
+[COMMAND_LINE.md](https://github.com/osman12345/sRNAtlas/blob/main/docs/COMMAND_LINE.md).
+
+### Reports
+
+- **Generate Report:** an HTML file with a summary, quality tables, alignment, differential expression, enrichment and methods. For a PDF, open the report in a browser and print it to PDF.
+- **Download Data:** the result tables as CSV files.
+- **Methods:** a text about every analysis you ran, with settings, commands, reference sources, software versions and literature references. It uses the settings of the run, so it stays correct when you change a setting later. A note appears when a result is based on an earlier run of a step.
+- **Provenance:** the same information as a JSON file.
+
+### Settings
+
+Presets and default values, which can be exported and imported. At present, the pages use only the alignment settings, the minimum mapping quality and the limits of the low-count filter. Trimming, differential expression and enrichment use the values on their own pages.
+
+## Default settings
+
+| Step | Setting | Default |
+|---|---|---|
+| Trimming | Read length kept | 18 to 35 nt |
+| Trimming | Quality cutoff | 20 |
+| Trimming | Adapter error rate | 0.1 |
+| Alignment | Mismatches (`-v`) | 1 |
+| Alignment | Alignments per read (`-k`) | 50 |
+| Alignment | Best alignments only (`--best --strata`) | on |
+| Alignment | Sense strand only (`--norc`) | on |
+| Counting | miRNA ends | start within 2 nt, end within 4 nt |
+| Counting | Reads with several alignments | shared equally |
+| Filtering | Minimum CPM | 0.5 in at least 2 samples |
+| DE Analysis | FDR | 0.05 |
+| DE Analysis | FDR across all comparisons | on |
+| Targets | TargetScan score | -0.2 or lower |
+| GO/Pathway | Corrected p-value | 0.05 |
+
+Keep the sense strand setting on for reference sets. Switch it off only when the reference is a genome.
+
+## File formats
+
+### Reads
+
+FASTQ files, compressed or not: `.fastq`, `.fq`, `.fastq.gz`, `.fq.gz`. For paired-end data, use read 1 only. It contains the small RNA. Reads from SOLiD sequencers cannot be used.
+
+### Count matrix
+
+One row per RNA and one column per sample. Use raw counts, not normalised values.
+
+```csv
+,ctrl_1,ctrl_2,treated_1,treated_2
+hsa-miR-21-5p,1500,1450,2800,2750
+hsa-miR-155-5p,200,180,650,620
 ```
-Osman A. sRNAtlas: A Comprehensive Platform for Small RNA-seq Analysis (2026).
-https://github.com/osman12345/sRNAtlas
+
+### Sample table
+
+The first column is called `sample`, `SampleID` or `name`. The names must be the same as in the count matrix. Counts made in the app use the file name without `_trimmed` and the file extension. Add one column per factor.
+
+```csv
+sample,condition,batch
+ctrl_1,control,1
+ctrl_2,control,2
+treated_1,treated,1
+treated_2,treated,2
 ```
 
-Please also give the version you used, shown at the bottom of the sidebar.
+### Your own miRNA files
 
----
+FASTA files with hairpins and mature sequences, named as in miRBase. Name other RNAs `type|name`, for example `tRNA|Ala-AGC-1`.
+
+### Results
+
+| Result | Format |
+|---|---|
+| Trimmed reads | FASTQ (`.fastq.gz`) |
+| Alignments | BAM with index |
+| Counts, isomiRs, RNA types, DE results, targets, enrichment | CSV |
+| Figures | HTML, PNG, SVG, PDF |
+| Report | HTML |
+| Methods | Markdown |
+| Project | `.srna` |
 
 ## FAQ
 
-### Q: Why is my analysis slow the first time but fast on repeat?
-**A:** sRNAtlas uses Streamlit caching (`@st.cache_data`) to store results of heavy computations. The first run calculates everything; subsequent runs with the same inputs use cached results.
+### How can I try sRNAtlas without my own data?
 
-### Q: How do I interpret the QC Scorecard colors?
-**A:**
-- ✅ Green (OK): Your sample passes quality thresholds
-- ⚠️ Yellow (WARNING): Approaching thresholds, review recommended
-- ❌ Red (CRITICAL): Below acceptable thresholds, investigate before proceeding
+Click **Load demo** on the Home page. It downloads four human samples from a published study, about 125 MB. To see only the statistics, click **Load demo counts** on the DE Analysis page. This needs no download.
 
-### Q: What's the difference between multi-mapper counting modes?
-**A:**
-- **All**: Every alignment counted (may inflate counts for multi-mappers)
-- **Unique**: Only reads mapping to one location (most conservative)
-- **Fractional**: Each alignment gets 1/n weight (balanced approach)
-- **Primary**: Only the best alignment per read
+### How many samples do I need?
 
-### Q: How do I export my analysis for reproducibility?
-**A:** Go to Reports → Provenance tab → Download provenance (JSON). It holds the settings, software versions and times of every analysis. The Methods tab has the same as text.
+At least two per group, and three or more is better. With two, only large changes are found.
 
-### Q: miRanda is not installed. How do I add it?
-**A:** Install via Conda: `conda install -c bioconda miranda`. The tool will auto-detect miRanda when available.
+### How are reads with several matches counted?
 
-### Q: What is arm switching?
-**A:** When the dominant mature miRNA from a precursor changes between conditions (e.g., 5p-dominant in control, 3p-dominant in treatment). This can indicate altered miRNA processing.
+A read that fits several miRNAs equally well is divided equally between them, so it counts once in total. miRNAs with the same sequence cannot be told apart and are reported together, for example `miR-1-1/miR-1-2`.
 
----
+### Why Bowtie 1 and not Bowtie 2?
 
-*sRNAtlas v1.4.0*
+Small RNA reads are short. Bowtie 1 is made for short reads and lets you set the exact number of mismatches.
+
+### Can I align to a genome?
+
+Yes, with a single FASTA or an existing index, and *Reference is a genome* switched on. Reads are then counted per chromosome, not per gene, so this is useful for quality checks but not for differential expression.
+
+### Can I use another species?
+
+Yes. On the Databases page, enter the miRBase code of the species or use your own files. TargetScan predictions are available for human, mouse and zebrafish only.
+
+### How do I correct for batches?
+
+Add a `batch` column to the sample table and choose it under *Adjust for* on the DE Analysis page. This works only when every batch contains samples of more than one group.
+
+### Which values should I report in a paper?
+
+Copy the text from *Reports > Methods*. It contains the settings, versions and references of your analysis. Check it before you publish.
+
+### Are my data sent anywhere?
+
+Reads, alignments and counts stay on the computer that runs sRNAtlas. The GO/Pathway page sends gene names to g:Profiler. Importing a study and adding a reference download data from public databases.
+
+### How do I cite sRNAtlas?
+
+Osman A. sRNAtlas: A Comprehensive Platform for Small RNA-seq Analysis (2026). https://github.com/osman12345/sRNAtlas
+
+Give the version you used, shown at the bottom of the sidebar. Cite the tools and databases too. *Reports > Methods* lists the references for your analysis.
+
+## Troubleshooting
+
+### Few or no reads are left after trimming
+
+- Look at *With adapter* in the results. If it is low, the adapter is wrong: try another kit.
+- If the reads were already trimmed, skip this step and choose the untrimmed files on the Alignment page.
+- If many reads are too short, the library may contain mostly adapter dimers.
+
+### Few or no reads align
+
+- Check that the reference is the right species.
+- Check that the adapters were removed.
+- Look at the read lengths. A broad distribution without a peak points to degraded RNA.
+- With a set that holds only miRNAs, rRNA and tRNA fragments do not align.
+
+### Samples are missing in the DE analysis
+
+The names in the sample table and the count matrix differ. The page lists the names that do not match.
+
+### No significant miRNAs
+
+Look at the PCA plot. If the groups do not separate, the differences may be small, or there may be too few samples. Check if a batch should be adjusted for.
+
+### No significant enrichment
+
+Choose fewer miRNAs or a stricter TargetScan score. It is also a possible result: predicted targets often have no function in common.
+
+### The import of a study stops
+
+The archive is sometimes slow or refuses connections. Start the import again. Samples that were finished are kept.
+
+### bowtie, samtools or cutadapt is not found
+
+Install the tools, and start the app from the same environment:
+
+```bash
+conda install -c conda-forge -c bioconda bowtie samtools
+pip install cutadapt
+```
+
+### The computer runs out of memory or disk space
+
+Process fewer samples at a time. Trimmed files are written to the temporary folder of the system, which is in memory on some Linux systems. To use another folder, start the app like this:
+
+```bash
+TMPDIR=/path/to/large/folder streamlit run app/main.py
+```
+
+### Something else
+
+Open an issue at https://github.com/osman12345/sRNAtlas/issues with the error message, the steps that led to it and the version in the sidebar.

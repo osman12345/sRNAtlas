@@ -197,6 +197,8 @@ def render_batch_page():
     st.markdown("""
     Run multiple analyses in batch mode or process entire pipelines automatically.
     """)
+    st.warning("This page is not finished: jobs are stored but not run. To process many samples automatically, use "
+               "the [command line](https://github.com/osman12345/sRNAtlas/blob/main/docs/COMMAND_LINE.md).")
 
     # Initialize batch processor
     if 'batch_processor' not in st.session_state:

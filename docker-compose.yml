@@ -18,8 +18,8 @@ services:
     volumes:
       # Mount local data directory for input files
       - ./data:/app/data
-      # Mount local results directory for outputs
-      - ./results:/app/results
+      # Saved projects, alignments and imported reads
+      - ./output:/app/output
       # Mount jobs directory for processing
       - ./jobs:/app/jobs
     environment:

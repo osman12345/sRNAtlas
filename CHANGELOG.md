@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Report: tables of read quality, trimming and alignment
 
 ### Changed
+- README, guides and Help page rewritten. The Help page shows the guides in `docs/`
+- Batch page: a note says that jobs are not run yet
 - The alignment, post-alignment QC, counting and DE pages use the `srnatlas` package
 - Counts differ from 1.4.0: fractional counting is the default and only sense-strand reads are counted
 - Up to 50 alignments per read are reported (was 10)
@@ -39,6 +41,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Report: the methods text was fixed and listed steps that were not run; the boxes for summary, QC, alignment and methods had no effect; DE results always used an FDR of 0.05
 - Settings page: the methods text used the values on that page instead of the settings of the analysis
 - Provenance tab: nothing was ever recorded
+- Project page: the ZIP export failed unless every analysis had been run, and the sample table was missing in the export and in saved projects
+- Docker: saved projects and alignments were lost with the container, and the Help page had no documents
 - Alignment page: after trimming again with other settings, the earlier alignments were kept
 - The app showed "BETA" instead of its version
 - Quality trimming ran before adapter removal and could leave one or two adapter bases on a read
