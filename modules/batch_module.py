@@ -16,16 +16,16 @@ import streamlit as st
 
 from config import config
 from modules import methods_log, small_rna_module
-from modules.alignment_module import pirna_option, species_index
+from modules.alignment_module import pirna_option
 from modules.de_module import index_by_sample
 from modules.demo_module import demo_reads_loaded
 from modules.new_mirna_module import new_mirna_option
+from modules.reference_choice import choose_reference
 from modules.trimming_module import ADAPTER_PRESETS, show_umi_warnings, umi_settings
 from srnatlas import jobs
 from srnatlas.core import demo, umis
 from srnatlas.core.conditions import from_names
 from srnatlas.core.public_data import clean_name
-from srnatlas.core.reference_sets import list_reference_sets
 from srnatlas.results import load_results, methods_log as log_of_run
 from utils.file_handlers import validate_safe_path
 
@@ -291,11 +291,6 @@ def render_new_job():
     message = st.session_state.pop('batch_message', None)
     if message:
         st.success(message)
-    sets = {str(s.path): s for s in list_reference_sets(Path(config.paths.reference_dir) / "sets")}
-    if not sets:
-        st.warning("First add a reference set on the **Databases** page.")
-        return
-
     st.subheader("1. Samples")
     files = choose_reads()
     if not files:
@@ -304,10 +299,11 @@ def render_new_job():
     factors = formula_names([c for c in samples if c not in ('Sample', 'path')])
 
     st.subheader("2. Reference and library")
-    chosen = st.selectbox("Species", list(sets), index=species_index(sets), format_func=lambda p: sets[p].label,
-                          key="batch_species")
-    pirnas = pirna_option(sets[chosen], "batch_pirna")
-    novel = new_mirna_option(sets[chosen], "batch_novel")
+    reference = choose_reference("batch_species")
+    if reference is None:
+        return
+    pirnas = pirna_option(reference, "batch_pirna")
+    novel = new_mirna_option(reference, "batch_novel")
     settings, kit = choose_settings()
 
     st.subheader("3. Comparison")
@@ -328,7 +324,7 @@ def render_new_job():
     project = st.session_state.batch_source == PROJECT
     sheet = samples.rename(columns={'Sample': 'sample', 'path': 'fastq', **factors})
     sheet = sheet[['sample', 'fastq', *factors.values()]]
-    settings = {'reference': {'set': str(Path(chosen).resolve()), **({'pirna': True} if pirnas else {})}, **settings}
+    settings = {'reference': {'set': str(reference.path.resolve()), **({'pirna': True} if pirnas else {})}, **settings}
     if comparison:
         settings['de'] = comparison
     if novel:
@@ -337,8 +333,8 @@ def render_new_job():
         with st.spinner("Adding the job..."):
             # Files of the project may be temporary, or removed with "Clear Project Files"
             job = jobs.create_job(
-                jobs_folder(), name, sheet, settings, int(cores), keep_reads=project, kit=kit, species=sets[chosen].label,
-                organism=sets[chosen].info['name'], reference_set=str(chosen),
+                jobs_folder(), name, sheet, settings, int(cores), keep_reads=project, kit=kit, species=reference.label,
+                organism=reference.info['name'], reference_set=str(reference.path),
                 data=origin_of(samples) if project else None)
             jobs.start_worker(jobs_folder())
     except (ValueError, OSError) as error:

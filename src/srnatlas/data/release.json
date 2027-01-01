@@ -1,0 +1,123 @@
+{
+  "release": "2027.1",
+  "created": "2027-01-01",
+  "versions": {
+    "miRBase": "23.1",
+    "Ensembl": "116",
+    "RNAcentral": "28"
+  },
+  "species": {
+    "hsa": {
+      "sequences": {
+        "hairpin": 1861,
+        "mature": 2789,
+        "rRNA": 36,
+        "tRNA": 354,
+        "vault_RNA": 4,
+        "snRNA": 1859,
+        "snoRNA": 1026,
+        "Mt_tRNA": 22,
+        "Mt_rRNA": 2,
+        "misc_RNA": 259,
+        "Y_RNA": 795,
+        "7SL_RNA": 838,
+        "7SK_RNA": 300
+      },
+      "sha256": "c5d36f807d3aa04a2c60600ed6c7df9bbf7f8c3e0a010525ec077467c742de63",
+      "sources": [
+        {
+          "name": "NCBI rRNA",
+          "address": "NR_046235.3",
+          "retrieved": "2027-01-01",
+          "sha256": "c8eb6b210b00ff537c149c5c45e3f9eb15411b12520dccdd0851f11c011830d8"
+        },
+        {
+          "name": "RNAcentral 28 GtRNAdb tRNA",
+          "address": "https://ftp.ebi.ac.uk/pub/databases/RNAcentral/releases/28.0/sequences/by-database/gtrnadb.fasta.gz",
+          "retrieved": "2027-01-01",
+          "sha256": "5b40b56bb5dd27c4930c4b1424bd1277a0083c53751c37faffb7048f3fc14096"
+        },
+        {
+          "name": "Ensembl ncRNA",
+          "address": "https://ftp.ensembl.org/pub/release-116/fasta/homo_sapiens/ncrna/Homo_sapiens.GRCh38.ncrna.fa.gz",
+          "retrieved": "2027-01-01",
+          "sha256": "869f7472691231a9257e4cb50545de2cf215ffb73095845e21e9e871dd07f6c5"
+        }
+      ]
+    },
+    "mmu": {
+      "sequences": {
+        "hairpin": 1190,
+        "mature": 1981,
+        "rRNA": 307,
+        "tRNA": 313,
+        "Mt_rRNA": 2,
+        "snoRNA": 1414,
+        "misc_RNA": 524,
+        "Mt_tRNA": 22,
+        "snRNA": 1305,
+        "7SK_RNA": 47,
+        "7SL_RNA": 10,
+        "Y_RNA": 4
+      },
+      "sha256": "9ebca9690b6aaf2dc67d451282ba434c85895df0812d230e7d3af80e7fae23d4",
+      "sources": [
+        {
+          "name": "NCBI rRNA",
+          "address": "NR_046233.2",
+          "retrieved": "2027-01-01",
+          "sha256": "0a3a378deeceefc3962bd4433e231ca645f735b946fc0d181c37b90e1a953b9b"
+        },
+        {
+          "name": "RNAcentral 28 GtRNAdb tRNA",
+          "address": "https://ftp.ebi.ac.uk/pub/databases/RNAcentral/releases/28.0/sequences/by-database/gtrnadb.fasta.gz",
+          "retrieved": "2027-01-01",
+          "sha256": "5b40b56bb5dd27c4930c4b1424bd1277a0083c53751c37faffb7048f3fc14096"
+        },
+        {
+          "name": "Ensembl ncRNA",
+          "address": "https://ftp.ensembl.org/pub/release-116/fasta/mus_musculus/ncrna/Mus_musculus.GRCm39.ncrna.fa.gz",
+          "retrieved": "2027-01-01",
+          "sha256": "3da8d3f39f454539752c804aa2d0dba0e547ceff29c8a806fd29bb2bf4fbc119"
+        }
+      ]
+    },
+    "dre": {
+      "sequences": {
+        "hairpin": 376,
+        "mature": 540,
+        "rRNA": 1953,
+        "tRNA": 3315,
+        "snRNA": 385,
+        "snoRNA": 257,
+        "misc_RNA": 16,
+        "Mt_rRNA": 2,
+        "Mt_tRNA": 22,
+        "7SL_RNA": 81,
+        "7SK_RNA": 2,
+        "Y_RNA": 2
+      },
+      "sha256": "72d4ef08915c09cf6ca75a3ad1f1a02fda0b72095bd604685be47a27898e53e9",
+      "sources": [
+        {
+          "name": "NCBI rRNA",
+          "address": "XR_015496695.1,XR_015496696.1,XR_015484629.1,XR_015484669.2",
+          "retrieved": "2027-01-01",
+          "sha256": "30a31fc537bfc183fa61ec19c1b5c80f269e877735bb6a23b45ee705c93475f3"
+        },
+        {
+          "name": "RNAcentral 28 GtRNAdb tRNA",
+          "address": "https://ftp.ebi.ac.uk/pub/databases/RNAcentral/releases/28.0/sequences/by-database/gtrnadb.fasta.gz",
+          "retrieved": "2027-01-01",
+          "sha256": "5b40b56bb5dd27c4930c4b1424bd1277a0083c53751c37faffb7048f3fc14096"
+        },
+        {
+          "name": "Ensembl ncRNA",
+          "address": "https://ftp.ensembl.org/pub/release-116/fasta/danio_rerio/ncrna/Danio_rerio.GRCz11.ncrna.fa.gz",
+          "retrieved": "2027-01-01",
+          "sha256": "df95bbd4059a3b150fdacd3749ae359764616a614cd88cf02817f6c30220b672"
+        }
+      ]
+    }
+  }
+}

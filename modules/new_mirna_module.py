@@ -66,20 +66,15 @@ def new_mirna_option(reference: ReferenceSet, key: str) -> Optional[Dict]:
 
 # Databases page
 
-def render_genomes() -> None:
-    """Genomes that were made by jobs"""
-    st.subheader("Genomes")
-    st.caption("Only needed to look for new miRNAs. The first job that does this downloads the genome. See the **Batch** page.")
-    for code, genome in genomes().items():
-        with st.expander(f"✅ {genome.label}"):
-            size = sum(f.stat().st_size for f in genome.path.iterdir()) / 1e9
-            st.markdown(f"{genome.info['sequences']:,} sequences, {genome.info['bases'] / 1e6:,.0f} million bases, "
-                        f"{size:.1f} GB on disk. From {genome.info['address']}, {genome.info['retrieved']}.")
-            with st.popover("🗑️ Delete"):
-                st.markdown("Delete this genome? Jobs that are running and need it will fail. It can be downloaded again.")
-                if st.button("Yes, delete", key=f"delete_genome_{code}", type="primary"):
-                    shutil.rmtree(genome.path)
-                    st.rerun()
+def render_genome(genome: Genome) -> None:
+    """A genome that was made, and a button to delete it"""
+    size = sum(f.stat().st_size for f in genome.path.iterdir()) / 1e9
+    st.markdown(f"**Genome:** {genome.info['assembly']}, {genome.info['bases'] / 1e6:,.0f} million bases, {size:.1f} GB on disk")
+    with st.popover("🗑️ Delete genome"):
+        st.markdown("Delete this genome? Jobs that are running and need it will fail. It can be made again.")
+        if st.button("Yes, delete", key=f"delete_genome_{genome.info['code']}", type="primary"):
+            shutil.rmtree(genome.path)
+            st.rerun()
 
 
 # Results page

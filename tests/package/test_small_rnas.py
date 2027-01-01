@@ -1,5 +1,6 @@
 """Counts of tRNA fragments and piRNAs."""
 
+import hashlib
 import json
 import random
 import shutil
@@ -15,8 +16,9 @@ from srnatlas.core.composition import UNASSIGNED, align_by_priority, rna_composi
 from srnatlas.core.isomirs import isomir_matrix, mirna_matrix
 from srnatlas.core.methods import methods_markdown, write_methods
 from srnatlas.core.pirnas import LIKELY, UNCLEAR, UNLIKELY, has_pirnas, pirna_check, pirna_matrix
+from srnatlas.core.reference_release import MT_TRNAS, _mt_trna_names
 from srnatlas.core.reference_sets import (
-    MT_TRNAS, _mt_trna_names, add_pirnas, build_reference_set, load_reference_set, outdated, update_reference_set,
+    add_pirnas, build_reference_set, load_reference_set, outdated, update_reference_set,
 )
 from srnatlas.core.trna_fragments import TRNASpace, fragment_matrix, group_matrix, parse_trna, single_matrix
 from srnatlas.results import load_results, methods_log
@@ -208,7 +210,7 @@ def test_pirnas_are_added_to_a_set(tmp_path, world, monkeypatch, capsys):
     (made.path / "reference.json").write_text(json.dumps({**info, "code": "hsa", "taxid": 9606}))
     downloaded = (">URS1_9606 Homo sapiens piRNA piR-hsa-1\nUGCAUUAGCAUUCGAUUAGCAUUAGG\n"
                   ">URS2_10090 Mus musculus piRNA piR-mmu-1\nUGCAUUAGCAUUCGAUUAGCAUUAGG\n")
-    monkeypatch.setattr(reference_sets, "_download", lambda url: downloaded.encode())
+    monkeypatch.setattr(reference_sets, "_download", lambda url, sha256: downloaded.encode())
     assert ">piRNA|piR-hsa-1_URS1_9606\nTGCAT" in add_pirnas(made.path).pirna.read_text()
 
 
@@ -220,18 +222,16 @@ def test_old_sets_are_updated(tmp_path, world, monkeypatch):
     assert not outdated(made)
     with pytest.raises(ValueError, match="your own files"):
         update_reference_set(made.path)
-    info = {k: v for k, v in made.info.items() if k != "format"}
-    (made.path / "reference.json").write_text(json.dumps({**info, "code": "dre", "taxid": 7955}))
+    info = {k: v for k, v in made.info.items() if k != "release"}
+    (made.path / "reference.json").write_text(json.dumps({**info, "code": "dre", "taxid": 7955, "sources": []}))
     made.path.rename(tmp_path / "dre")
     assert outdated(load_reference_set(tmp_path / "dre"))
 
-    def fail(species):
-        raise ValueError("offline")
-    monkeypatch.setattr(reference_sets, "_other_rna", fail)
-    with pytest.raises(ValueError, match="offline"):
-        update_reference_set(tmp_path / "dre")
+    with monkeypatch.context() as broken:
+        broken.setattr(reference_sets, "build_bowtie_index", lambda *_: {"status": "error", "error": "no space"})
+        with pytest.raises(RuntimeError, match="no space"):
+            update_reference_set(tmp_path / "dre")
     assert outdated(load_reference_set(tmp_path / "dre"))  # the old one is still there
-    monkeypatch.setattr(reference_sets, "_other_rna", lambda species: ({"tRNA|tRNA-Gly-GCC-1-1": GLY}, []))
     assert not outdated(update_reference_set(tmp_path / "dre", threads=1))
     assert sorted(p.name for p in tmp_path.iterdir() if p.is_dir()) == ["dre"]
 
@@ -245,14 +245,25 @@ def test_interrupted_downloads_are_repeated(monkeypatch):
 
     answers = [requests.exceptions.ChunkedEncodingError("cut"), requests.ConnectionError("no"), Answer]
 
-    def get(*_, **__):
+    addresses = []
+
+    def get(url, **_):
+        addresses.append(url)
         answer = answers.pop(0)
         if isinstance(answer, Exception):
             raise answer
         return answer
     monkeypatch.setattr(requests, "get", get)
     monkeypatch.setattr(reference_sets.time, "sleep", lambda s: None)
-    assert reference_sets._download("x") == b">a\nACGT\n"
+    assert reference_sets._download("https://x") == b">a\nACGT\n"
+    assert addresses == ["https://x"] * 3
+
+    # With a known checksum, the last attempt is without encryption
+    good = hashlib.sha256(Answer.content).hexdigest()
+    answers += [requests.ConnectionError("no"), requests.ConnectionError("no"), Answer, Answer]
+    assert reference_sets._download("https://x", good) == Answer.content and addresses[3:] == ["https://x"] * 2 + ["http://x"]
+    with pytest.raises(ValueError, match="not the expected one"):
+        reference_sets._download("https://x", "0" * 64)
 
 
 @needs_tools

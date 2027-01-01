@@ -2,7 +2,7 @@
 
 ## Reference sets
 
-Make the reference once per species:
+Make the reference once per species. Human, mouse and zebrafish come with sRNAtlas as one fixed release, so this takes a few seconds and needs no internet:
 
 ```bash
 srnatlas reference hsa --outdir references    # also: mmu (mouse), dre (zebrafish)
@@ -10,10 +10,10 @@ srnatlas reference hsa --outdir references    # also: mmu (mouse), dre (zebrafis
 
 | File | Content | Source |
 |---|---|---|
-| `hairpin.fa`, `mature.fa` | miRNAs | miRBase 23.1, included in sRNAtlas |
+| `hairpin.fa`, `mature.fa` | miRNAs | miRBase 23.1 |
 | `other_rna.fa` | rRNA, tRNA, snoRNA, snRNA, Y RNA and others | Ensembl 116, NCBI, RNAcentral 28 (GtRNAdb) |
-| `pirna.fa` | piRNAs, only with `--pirna` | RNAcentral 28 (piRBase) |
-| `reference.json` | Addresses, dates and checksums | |
+| `pirna.fa` | piRNAs, only with `--pirna` | RNAcentral 28 (piRBase), downloaded |
+| `reference.json` | Release, addresses, dates and checksums | |
 
 - **Other species:** any miRBase code works, for example `srnatlas reference rno`.
   The set then holds miRNAs only and uses the current miRBase release.

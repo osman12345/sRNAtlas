@@ -43,4 +43,4 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "srnatlas.workflow" = ["Snakefile"]
-"srnatlas" = ["data/species.yaml", "data/mirbase/*", "data/demo/*"]
+"srnatlas" = ["data/species.yaml", "data/release.json", "data/mirbase/*", "data/other_rna/*", "data/demo/*"]

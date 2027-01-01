@@ -10,7 +10,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `srnatlas` package with a command line and Snakemake workflow (`docs/COMMAND_LINE.md`)
 - DE page: optional adjustment for a second factor such as batch
-- Alignment page: option for genome references (both strands)
 - Versioned reference sets for human, mouse and zebrafish (miRBase 23.1), `srnatlas reference`
 - Reads are assigned to miRNA or another RNA type, with a table of RNA types per sample
 - Demo: human MCF-7 cells in hypoxia (GSE47602), with a comparison against Camps et al. 2014. *Load demo* in the app, `srnatlas demo` on the command line
@@ -27,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SRNATLAS_DATA_DIRS`: more folders from which the app may read
 
 ### Changed
+- Human, mouse and zebrafish references come with sRNAtlas as one fixed release, 2027.1. No download is needed, and the report names the release
+- New Databases page: one overview, one card per species, and one place for your own references
+- Downloads of piRNAs and genomes are compared with a known checksum
 - Reference sets have names and CCA ends for mitochondrial tRNAs and the extra 5' G of tRNA-His. Update existing sets on the Databases page, then align again
 - README, guides and Help page rewritten. The Help page shows the guides in `docs/`
 - The Novel miRNA page is now called Unaligned Reads, because it cannot find new miRNAs. The genome upload and hairpin option, which had no effect, are gone
@@ -43,6 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Annotation tab: known miRNAs are annotated automatically
 
 ### Removed
+- Single FASTA references: the two tabs on the Databases page, *Single FASTA*, *Use existing index* and *Build from FASTA* on the Alignment page, and the code behind them (`utils/reference_manager.py`, `modules/reference_module.py`, `scripts/download_references.py`). Files in `data/references` are not deleted. The workflow still accepts `reference: fasta`
 - psRNATarget submission: its address no longer exists. The Targets page prepares the sequences for the website
 - RNAcentral download: its species and RNA type filters had no effect, so it returned unrelated sequences
 

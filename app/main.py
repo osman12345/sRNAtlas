@@ -89,7 +89,6 @@ def init_session_state():
         'uploaded_files': [],
         'sample_metadata': None,
         'reference_fasta': None,
-        'reference_index': None,
 
         # Results
         'qc_results': None,
@@ -266,10 +265,10 @@ def render_home():
     with col2:
         st.markdown("""
         ### 🗄️ Reference Databases
-        - Human, mouse and zebrafish sets
-        - Other miRBase species
-        - Your own FASTA files
-        - Automatic indexing
+        - Human, mouse and zebrafish included
+        - miRBase, GtRNAdb, NCBI and Ensembl
+        - One fixed release for everyone
+        - Your own miRNA files
         """)
 
         st.markdown("""
@@ -310,12 +309,11 @@ def render_home():
         **New Analysis:**
         1. **Trimming**: Remove adapters with Cutadapt
         2. **QC**: Check read quality
-        3. **Database**: Download/build reference
-        4. **Alignment**: Map reads with Bowtie
-        5. **Counting**: Generate count matrix
-        6. **DE Analysis**: Find differential expression
-        7. **Targets**: Predict miRNA targets
-        8. **Enrichment**: GO/KEGG analysis
+        3. **Alignment**: Choose the species and map reads with Bowtie
+        4. **Counting**: Generate count matrix
+        5. **DE Analysis**: Find differential expression
+        6. **Targets**: Predict miRNA targets
+        7. **Enrichment**: GO/KEGG analysis
         """)
 
     with col2:

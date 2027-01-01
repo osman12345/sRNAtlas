@@ -57,22 +57,31 @@ UMIs must be identical to count as the same. Sequencing errors in UMIs therefore
 
 ### Databases
 
-Builds the reference that reads are aligned to.
+Shows the references that reads are aligned to.
 
-- **Reference sets** (recommended): human, mouse and zebrafish. A set holds the miRNAs of miRBase 23.1 and other RNAs (rRNA, tRNA, snoRNA, snRNA, Y RNA and more) from Ensembl, NCBI and GtRNAdb.
-- **piRNAs** (human and mouse): open the set and click **Add piRNAs**. They come from piRBase, through RNAcentral. Add them only if you study ovary or testis.
-- **Updates:** a set made with an earlier version of sRNAtlas shows *an update is available*. Click **Update**, then align your samples again.
-- **Another species:** enter its miRBase code, for example `rno` for rat or `ath` for Arabidopsis. This set holds miRNAs only, so fragments of tRNA or rRNA may be counted as miRNAs.
-- **Your own miRNA files:** hairpins, mature miRNAs and, if you have them, other RNAs and piRNAs.
-- **Single FASTA:** any sequences, counted one by one, without isomiRs or RNA types.
+The **sRNAtlas reference** comes with the app. Human, mouse and zebrafish are ready to use without a download: choose the species on the *Alignment* or *Batch* page. All users of the same release have the same sequences, and the report names the release and its sources.
 
-Use the same set for a whole project, because miRNA names and sequences differ between miRBase releases.
+| RNA | Resource |
+|---|---|
+| miRNA | miRBase 23.1 |
+| tRNA | GtRNAdb, through RNAcentral 28 |
+| rRNA | NCBI and Ensembl 116 |
+| snoRNA, snRNA, Y RNA and others | Ensembl 116 |
+| piRNA (optional) | piRBase, through RNAcentral 28 |
+
+- **piRNAs** (human and mouse): click **Add piRNAs**. Add them only if you study ovary or testis.
+- **Genome:** only needed to look for new miRNAs. The first batch job that does this downloads it. See *New miRNAs*.
+- **Updates:** if *Update available* is shown, your copy is from an earlier version of sRNAtlas. Click **Update**, then align your samples again.
+- **Your own references:** under *Add a reference*, upload hairpins and mature miRNAs, for example from MirGeneDB. Add other RNAs and piRNAs if you have them.
+- **Another species of miRBase:** under *Add a reference*, enter its code, for example `rno` for rat. This reference holds miRNAs only, so fragments of tRNA or rRNA may be counted as miRNAs.
+
+Use the same reference for a whole project, because miRNA names and sequences differ between miRBase releases.
 
 ### Alignment
 
-Aligns reads with Bowtie 1. Choose the reference in *Setup*, then click **Start Alignment**.
+Aligns reads with Bowtie 1. Choose the species in *Setup*, then click **Start Alignment** in *Run Alignment*.
 
-With a reference set, each read is given to the first of these that it matches:
+Each read is given to the first of these that it matches:
 
 1. a miRNA hairpin, without mismatches
 2. another RNA, without mismatches
@@ -88,15 +97,15 @@ Shows mapping rate, strand, read length, first nucleotide and RNA types of the a
 
 ### Counting
 
-- **After alignment to a reference set:** click **Count small RNAs**. Reads are counted per mature miRNA, isomiRs included. The page also shows the reads of each RNA type, tRNA fragments and piRNAs.
+- **After alignment in the app:** click **Count small RNAs**. Reads are counted per mature miRNA, isomiRs included. The page also shows the reads of each RNA type, tRNA fragments and piRNAs.
 - **RNAs to analyse:** miRNAs are used on the next pages. Choose tRNA fragments or piRNAs here to compare these between groups instead. This removes the DE results you have, so download them first. Targets and GO/Pathway are for miRNAs only.
-- **After alignment to a single FASTA:** choose how to count reads with several alignments, then click **Generate Count Matrix**.
+- **BAM files from elsewhere:** choose how to count reads with several alignments, then click **Generate Count Matrix**.
 - **Your own counts:** upload a table instead.
 - **Filtering:** removes miRNAs with low counts. Nothing is removed until you click **Apply Filter**.
 
 #### tRNA fragments
 
-Cells cut tRNAs into fragments, which can be more frequent than miRNAs. They are counted when the reference set has other RNAs. The rules follow [MINTmap](https://doi.org/10.1038/srep41184): a read must match a mature tRNA without mismatches, with CCA at its 3' end.
+Cells cut tRNAs into fragments, which can be more frequent than miRNAs. They are counted when the reference has other RNAs. The rules follow [MINTmap](https://doi.org/10.1038/srep41184): a read must match a mature tRNA without mismatches, with CCA at its 3' end.
 
 | Type | Part of the tRNA |
 |---|---|
@@ -115,7 +124,7 @@ Cells cut tRNAs into fragments, which can be more frequent than miRNAs. They are
 
 piRNAs are 24 to 32 nt long and are found in ovary and testis. In other tissues and in plasma, reads that match an annotated piRNA are nearly always [fragments of other RNAs](https://doi.org/10.1038/s42003-017-0001-7). The option *Also look for piRNAs* is therefore off by default.
 
-1. On the *Databases* page, add piRNAs to the reference set.
+1. On the *Databases* page, click *Add piRNAs* for your species.
 2. On the *Alignment* or *Batch* page, switch on **Also look for piRNAs**.
 3. After counting, look at the result for each sample:
 
@@ -257,7 +266,7 @@ Presets and default values, which can be exported and imported. At present, the 
 | Targets | TargetScan score | -0.2 or lower |
 | GO/Pathway | Corrected p-value | 0.05 |
 
-Keep the sense strand setting on for reference sets. Switch it off only when the reference is a genome.
+Only alignments to the sense strand are accepted.
 
 ## File formats
 
@@ -324,11 +333,11 @@ Small RNA reads are short. Bowtie 1 is made for short reads and lets you set the
 
 ### Can I align to a genome?
 
-Yes, with a single FASTA or an existing index, and *Reference is a genome* switched on. Reads are then counted per chromosome, not per gene, so this is useful for quality checks but not for differential expression. To look for new miRNAs in the genome, see *New miRNAs*.
+Only to look for new miRNAs, see *New miRNAs*. For everything else, reads are aligned to known RNAs.
 
 ### Can I use another species?
 
-Yes. On the Databases page, enter the miRBase code of the species or use your own files. TargetScan predictions are available for human, mouse and zebrafish only.
+Yes. On the Databases page, open *Add a reference*. Enter the miRBase code of the species or use your own files. TargetScan predictions are available for human, mouse and zebrafish only.
 
 ### How do I correct for batches?
 
@@ -340,7 +349,7 @@ Copy the text from *Reports > Methods*. It contains the settings, versions and r
 
 ### Are my data sent anywhere?
 
-Reads, alignments and counts stay on the computer that runs sRNAtlas. The GO/Pathway page sends gene names to g:Profiler. Importing a study and adding a reference download data from public databases.
+Reads, alignments and counts stay on the computer that runs sRNAtlas. The GO/Pathway page sends gene names to g:Profiler. Importing a study and adding piRNAs, a genome or another species download data from public databases.
 
 ### How do I cite sRNAtlas?
 

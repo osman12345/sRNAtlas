@@ -7,20 +7,22 @@
     reference.json  releases, addresses, dates and checksums
     *.ebwt          Bowtie indexes of the alignment targets
 
-miRNA sequences of the supported species come with the package, so a set always
-means the same miRBase release. The other RNAs are downloaded from fixed
-Ensembl, NCBI and RNAcentral versions.
+The sequences of the supported species come with the package as one reference
+release with fixed versions of miRBase, Ensembl, NCBI and GtRNAdb, so everyone gets
+the same set. ``reference_release`` makes a new release. Only piRNAs are downloaded.
 """
 
+import fcntl
 import gzip
 import hashlib
 import json
 import logging
 import re
-import shutil
 import tempfile
 import time
+from contextlib import contextmanager
 from datetime import date
+from functools import lru_cache
 from io import StringIO
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, NamedTuple, Optional, Tuple, Union
@@ -32,34 +34,14 @@ from Bio import SeqIO
 from .alignment import build_bowtie_index, prepare_reference
 from .isomirs import OTHER_RNA_SEPARATOR, locate_matures
 from .pirnas import FRAGMENT_OVERLAP, PIRNA_LENGTHS
-from .trna_fragments import EXTRA_G, parse_trna
 
 logger = logging.getLogger(__name__)
 
 DATA = Path(__file__).resolve().parent.parent / "data"
 MIRBASE = "https://mirbase.org/download"
-#: GtRNAdb does not allow automated downloads; RNAcentral distributes its tRNAs under CC0.
-TRNA = "https://ftp.ebi.ac.uk/pub/databases/RNAcentral/releases/28.0/sequences/by-database/gtrnadb.fasta.gz"
 #: The piRNAs that piRBase gives to RNAcentral. piRBase has many more, most of them seen once.
 PIRNA = "https://ftp.ebi.ac.uk/pub/databases/RNAcentral/releases/28.0/sequences/by-database/pirbase.fasta.gz"
-EFETCH = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi"
-
-#: Ensembl gene biotype -> RNA type. lncRNA and miRNA are left out on purpose.
-ENSEMBL_TYPES = {
-    "rRNA": "rRNA", "Mt_rRNA": "Mt_rRNA", "Mt_tRNA": "Mt_tRNA", "snRNA": "snRNA",
-    "snoRNA": "snoRNA", "scaRNA": "snoRNA", "vault_RNA": "vault_RNA",
-    "misc_RNA": "misc_RNA", "scRNA": "misc_RNA", "ribozyme": "misc_RNA", "sRNA": "misc_RNA",
-}
-
-#: Mitochondrial tRNAs in the order of their genes, which is the same in human, mouse and zebrafish.
-#: Ensembl does not name them in every species.
-MT_TRNAS = ("Phe-GAA", "Val-TAC", "Leu-TAA", "Ile-GAT", "Gln-TTG", "Met-CAT", "Trp-TCA", "Ala-TGC", "Asn-GTT",
-            "Cys-GCA", "Tyr-GTA", "Ser-TGA", "Asp-GTC", "Lys-TTT", "Gly-TCC", "Arg-TCG", "His-GTG", "Ser-GCT",
-            "Leu-TAG", "Glu-TTC", "Thr-TGT", "Pro-TGG")
-
-#: 2: mitochondrial tRNAs are named and end in CCA, and tRNA-His starts with its extra G
-FORMAT = 2
-
+PIRNA_SHA256 = "4fb96341633cba242b9d9f1240102205fd3ec410ed5702f5c383d8fc033ef86a"
 
 class ReferenceSet(NamedTuple):
     path: Path
@@ -85,12 +67,34 @@ class ReferenceSet(NamedTuple):
 
     @property
     def label(self) -> str:
-        return f"{self.info['name']} ({self.info['mirna_source']})"
+        release = self.info.get("release")
+        return f"{self.info['name']} ({f'sRNAtlas reference {release}' if release else self.info['mirna_source']})"
 
 
 def supported_species() -> Dict[str, Dict]:
     """Species that can be built without giving any files, by miRBase code."""
     return yaml.safe_load((DATA / "species.yaml").read_text())
+
+
+@lru_cache(maxsize=1)
+def release() -> Dict:
+    """The reference release in the package: name, and counts and sources of every species."""
+    return json.loads((DATA / "release.json").read_text())
+
+
+def _released_other(code: str) -> bytes:
+    content = gzip.decompress((DATA / "other_rna" / f"{code}.fa.gz").read_bytes())
+    if hashlib.sha256(content).hexdigest() != release()["species"][code]["sha256"]:
+        raise ValueError(f"The {code} sequences in sRNAtlas are damaged. Install it again.")
+    return content
+
+
+@contextmanager
+def only_one(path: Path):
+    """Wait until no other process is in the block with the same ``path``."""
+    with open(path, "a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
 
 
 def related_matures(code: Optional[str]) -> List[Path]:
@@ -104,23 +108,39 @@ def load_reference_set(path: Path) -> ReferenceSet:
         info = json.loads((path / "reference.json").read_text())
     except (OSError, ValueError) as error:
         raise ValueError(f"{path} is not a reference set made by 'srnatlas reference'") from error
-    return ReferenceSet(path, info)
+    reference = ReferenceSet(path, info)
+    if "release" not in info and _from_package(reference):
+        # Made before releases had a name. The sequences tell whether it is the same.
+        content = reference.other.read_bytes()
+        if hashlib.sha256(content).hexdigest() == release()["species"][info["code"]]["sha256"]:
+            info["release"] = release()["release"]
+    return reference
 
 
 def list_reference_sets(root: Path) -> List[ReferenceSet]:
     return [load_reference_set(p.parent) for p in sorted(Path(root).glob("*/reference.json"))]
 
 
+def _from_package(reference: ReferenceSet) -> bool:
+    """Whether it is the set of a supported species, without files of the user."""
+    info = reference.info
+    return bool(info.get("taxid") and reference.other and info["code"] in supported_species()
+                and not any(s["name"] == "own other RNA file" for s in info["sources"]))
+
+
 def outdated(reference: ReferenceSet) -> bool:
     """Whether ``update_reference_set`` would give a better set."""
-    return bool(reference.info.get("taxid") and reference.other and reference.info.get("format", 1) < FORMAT
-                and reference.info["code"] in supported_species())
+    return _from_package(reference) and reference.info.get("release") != release()["release"]
 
 
-def _download(url: str, attempts: int = 3, **params) -> bytes:
+def _download(url: str, sha256: Optional[str] = None, attempts: int = 3, **params) -> bytes:
+    """A FASTA file, uncompressed. ``sha256`` is the checksum that it must have."""
     for attempt in range(1, attempts + 1):
+        # The checksum makes an unencrypted download safe, for a server that refuses HTTPS
+        plain = sha256 and attempt == attempts
         try:
-            response = requests.get(url, params=params or None, timeout=(20, 120))
+            response = requests.get(url.replace("https://", "http://", 1) if plain else url, params=params or None,
+                                    timeout=(20, 120))
             response.raise_for_status()
             break
         except (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError):
@@ -132,6 +152,8 @@ def _download(url: str, attempts: int = 3, **params) -> bytes:
         content = gzip.decompress(content)
     if not content.lstrip().startswith(b">"):
         raise ValueError(f"{url} did not return FASTA sequences")
+    if sha256 and hashlib.sha256(content).hexdigest() != sha256:
+        raise ValueError(f"The file at {url} is not the expected one. Try again later.")
     return content
 
 
@@ -170,96 +192,6 @@ def _mirbase(code: str) -> Tuple[Dict[str, bytes], List[Dict], str]:
     return files, sources, release
 
 
-def _ensembl_type(description: str) -> Optional[str]:
-    biotype = description.split("gene_biotype:", 1)[-1].split(None, 1)[0]
-    kind = ENSEMBL_TYPES.get(biotype)
-    if kind == "misc_RNA":
-        symbol = description.split("gene_symbol:", 1)[-1].split(None, 1)[0].upper()
-        if "Y RNA" in description or symbol.startswith(("RNY", "Y_RNA")):
-            return "Y_RNA"
-        if "signal recognition" in description or symbol.startswith(("RN7SL", "RN7S1", "RN7S2")):
-            return "7SL_RNA"
-        if "7SK" in description or symbol.startswith("RN7SK"):
-            return "7SK_RNA"
-    return kind
-
-
-def _type_unnamed_copies(sequences: Dict[str, str], k: int = 25) -> Dict[str, str]:
-    """Give misc_RNA entries the type of a named Y, 7SL or 7SK RNA they share ``k`` nt with.
-
-    Many copies of these genes, above all in mouse, carry no recognisable name.
-    """
-    kinds: Dict[str, str] = {}
-    unnamed = {}
-    for name, seq in sequences.items():
-        kind = name.split(OTHER_RNA_SEPARATOR, 1)[0]
-        if kind == "misc_RNA":
-            unnamed[name] = seq
-        elif kind in ("Y_RNA", "7SL_RNA", "7SK_RNA"):
-            kinds.update((seq[i:i + k], kind) for i in range(len(seq) - k + 1))
-    renamed = {}
-    for name, seq in unnamed.items():
-        found = [kinds[seq[i:i + k]] for i in range(len(seq) - k + 1) if seq[i:i + k] in kinds]
-        if found:
-            kind = max(sorted(set(found)), key=found.count)
-            renamed[name] = kind + name[len("misc_RNA"):]
-    return {renamed.get(name, name): seq for name, seq in sequences.items()}
-
-
-def _mt_trna_names(records: Iterable) -> Dict[str, str]:
-    """Ensembl name -> ``mt-Phe-GAA``, or nothing if these are not the 22 usual genes."""
-    def start(record) -> int:
-        found = re.search(r":MT:(\d+):", record.description)
-        return int(found[1]) if found else 0
-
-    records = sorted(records, key=start)
-    if len(records) != len(MT_TRNAS) or any(n[-3:] not in r.seq for n, r in zip(MT_TRNAS, records)):
-        return {}
-    return {r.id: f"mt-{name}" for name, r in zip(MT_TRNAS, records)}
-
-
-def _other_rna(species: Dict) -> Tuple[Dict[str, str], List[Dict]]:
-    """``{type|name: sequence}``, each sequence once."""
-    sequences: Dict[str, str] = {}
-
-    def add(kind: str, name: str, seq: str) -> None:
-        sequences.setdefault(seq.upper().replace("U", "T"), f"{kind}{OTHER_RNA_SEPARATOR}{name}")
-
-    sources = []
-    accessions = ",".join(species["rrna"])
-    content = _download(EFETCH, db="nuccore", rettype="fasta", retmode="text", id=accessions)
-    found = [r.id for r in _records(content)]
-    if sorted(found) != sorted(species["rrna"]):
-        raise ValueError(f"NCBI returned {found} instead of {species['rrna']}")
-    sources.append(_source("NCBI rRNA", accessions, content))
-    for record in _records(content):
-        add("rRNA", record.id, str(record.seq))
-
-    content = _download(TRNA)
-    sources.append(_source("RNAcentral 28 GtRNAdb tRNA", TRNA, content))
-    trnas = [r for r in _records(content) if r.id.endswith(f"_{species['taxid']}")]
-    if not trnas:
-        raise ValueError(f"No tRNA found for taxid {species['taxid']}")
-    for record in trnas:
-        # The CCA tail is added after transcription; 3' tRNA fragments carry it. So is a G before tRNA-His.
-        name = f"{record.description.rsplit('(', 1)[-1].rstrip(')').replace(' ', '_')}_{record.id}"
-        seq = str(record.seq) + ("" if record.seq.endswith("CCA") else "CCA")
-        if parse_trna(name).startswith("His"):
-            name, seq = name + EXTRA_G, "G" + seq
-        add("tRNA", name, seq)
-
-    content = _download(species["ensembl_ncrna"])
-    sources.append(_source("Ensembl ncRNA", species["ensembl_ncrna"], content))
-    typed = [(_ensembl_type(r.description), r) for r in _records(content)]
-    mt_trnas = _mt_trna_names(r for kind, r in typed if kind == "Mt_tRNA")
-    for kind, record in typed:
-        if record.id in mt_trnas:
-            add(kind, f"{mt_trnas[record.id]}_{record.id}", f"{record.seq}CCA")
-        elif kind:
-            add(kind, record.id, str(record.seq))
-    return _type_unnamed_copies({name: seq for seq, name in sequences.items()}), sources
-
-
 def _typed_other(fasta: Path, output: Path) -> None:
     """Copy a user's FASTA, giving names without a type the type 'other'."""
     prepare_reference(fasta, output)
@@ -293,7 +225,7 @@ def add_pirnas(path: Path, fasta: Optional[Path] = None, threads: int = 4,
         source = _source("own piRNA file", Path(fasta).name, content)
     elif supported_species().get(reference.info["code"], {}).get("pirna"):
         progress("Downloading piRNAs")
-        content = _download(PIRNA)
+        content = _download(PIRNA, PIRNA_SHA256)
         source = _source("RNAcentral 28 piRBase piRNA", PIRNA, content)
     else:
         raise ValueError(f"There is no piRNA collection for '{reference.info['code']}'. Give your own piRNA FASTA file.")
@@ -371,12 +303,12 @@ def build_reference_set(
             mirna_source = "own files"
         else:
             progress("Reading miRNA sequences")
-            files, sources, release = _mirbase(code)
+            files, sources, mirbase_release = _mirbase(code)
             for kind, content in files.items():
                 raw = Path(temporary) / f"{kind}.raw"
                 raw.write_bytes(content)
                 prepare_reference(raw, work / f"{kind}.fa")
-            mirna_source = f"miRBase {release}"
+            mirna_source = f"miRBase {mirbase_release}"
         locate_matures(work / "hairpin.fa", work / "mature.fa")  # fails if the files do not match
 
         other_fasta = work / "other_rna.fa"
@@ -384,10 +316,8 @@ def build_reference_set(
             sources.append(_source("own other RNA file", Path(other).name, Path(other).read_bytes()))
             _typed_other(Path(other), other_fasta)
         elif species:
-            progress("Downloading rRNA, tRNA and other small RNAs")
-            sequences, downloaded = _other_rna(species)
-            sources += downloaded
-            other_fasta.write_text("".join(f">{name}\n{seq}\n" for name, seq in sequences.items()))
+            other_fasta.write_bytes(_released_other(code))
+            sources += release()["species"][code]["sources"]
 
         counts: Dict[str, int] = {}
         for fasta in sorted(work.glob("*.fa")):
@@ -403,7 +333,7 @@ def build_reference_set(
 
         (work / "reference.json").write_text(json.dumps({
             "code": code,
-            "format": FORMAT,
+            "release": release()["release"] if species and not other else None,
             "name": species.get("name", code),
             "taxid": species.get("taxid"),
             "mirna_source": mirna_source,
@@ -413,8 +343,18 @@ def build_reference_set(
         }, indent=2) + "\n")
         if pirna:
             add_pirnas(work, None if pirna is True else pirna, threads, progress)
-        shutil.move(str(work), str(target))
+        work.rename(target)
     return load_reference_set(target)
+
+
+def ensure_reference_set(code: str, root: Path, threads: int = 4,
+                         progress: Callable[[str], None] = logger.info) -> ReferenceSet:
+    """The set of a supported species. It is made when it is not there."""
+    Path(root).mkdir(parents=True, exist_ok=True)
+    with only_one(Path(root) / f".{code}.lock"):
+        if (Path(root) / code / "reference.json").is_file():
+            return load_reference_set(Path(root) / code)
+        return build_reference_set(code, root, threads=threads, progress=progress)
 
 
 def update_reference_set(path: Path, threads: int = 4, progress: Callable[[str], None] = logger.info) -> ReferenceSet:

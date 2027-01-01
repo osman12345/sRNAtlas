@@ -233,6 +233,9 @@ def _alignment(s: Dict, v: Dict) -> Section:
                          f"{FRAGMENT_OVERLAP} nt with a miRNA hairpin or another RNA [[tosar]].")
         if sources:
             text += f" The reference sequences came from {_list(sources)}."
+        if info.get("release"):
+            text += f" They are release {info['release']} of the sRNAtlas reference."
+            settings.append(("sRNAtlas reference release", info["release"]))
         settings += [("Species", info["name"]), ("Reference set made", info.get("created", "unknown"))]
         settings += [(f"Source: {x['name']}", f"{x['address']}, retrieved {x['retrieved']}, SHA-256 {x['sha256'][:16]}")
                      for x in used]

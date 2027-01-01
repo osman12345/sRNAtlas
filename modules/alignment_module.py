@@ -15,48 +15,12 @@ from config import config
 from utils.error_handling import ErrorClassifier, format_error_for_streamlit
 from utils.file_handlers import validate_safe_path
 from modules import methods_log
-from modules.demo_module import demo_reads_loaded
-from srnatlas.core import demo
+from modules.reference_choice import choose_reference
 from srnatlas.core import alignment as core_alignment
 from srnatlas.core.composition import align_by_priority
 from srnatlas.core.methods import logged_commands
-from srnatlas.core.reference_sets import ReferenceSet, list_reference_sets, load_reference_set
-from srnatlas.core.alignment import (
-    check_bowtie_installed, check_samtools_installed, prepare_reference, sample_name_from_fastq,
-)
-
-
-def build_bowtie_index(fasta_file: Path, output_prefix: Path) -> Dict:
-    """Build a Bowtie index from a DNA-alphabet copy of a FASTA file"""
-    try:
-        fasta_file = validate_safe_path(fasta_file, must_exist=True)
-        output_prefix = validate_safe_path(output_prefix.parent) / output_prefix.name
-        with tempfile.TemporaryDirectory() as temp_dir:
-            dna_fasta = Path(temp_dir) / "reference.fa"
-            prepare_reference(fasta_file, dna_fasta)
-            return core_alignment.build_bowtie_index(
-                dna_fasta, output_prefix, threads=config.alignment.threads
-            )
-    except (ValueError, OSError) as e:
-        return {'status': 'error', 'error': str(e)}
-
-
-def run_alignment(fastq_file: Path, index_prefix: Path, output_dir: Path, settings=None) -> Dict:
-    """Align one sample with the settings chosen on this page"""
-    settings = settings or config.alignment
-    return core_alignment.run_alignment(
-        validate_safe_path(fastq_file, must_exist=True),
-        validate_safe_path(index_prefix),
-        validate_safe_path(output_dir),
-        threads=settings.threads,
-        mismatches=settings.mismatches,
-        max_alignments=settings.max_alignments,
-        suppress_multi=settings.suppress_multi,
-        report_all=settings.report_all,
-        best_mode=settings.best_mode,
-        strata=settings.strata,
-        forward_only=settings.forward_only,
-    )
+from srnatlas.core.reference_sets import ReferenceSet, load_reference_set
+from srnatlas.core.alignment import check_bowtie_installed, check_samtools_installed, sample_name_from_fastq
 
 
 def align_to_set(fastq_file: Path, reference: ReferenceSet, output_dir: Path, pirnas: bool = False) -> Dict:
@@ -78,7 +42,7 @@ def align_to_set(fastq_file: Path, reference: ReferenceSet, output_dir: Path, pi
 def pirna_option(reference: ReferenceSet, key: str) -> bool:
     """Ask whether to look for piRNAs"""
     if reference.pirna is None or reference.other is None:
-        st.caption("To look for piRNAs, first add them to this reference set on the **Databases** page. They are found in "
+        st.caption("To look for piRNAs, first add them to this reference on the **Databases** page. They are found in "
                    "ovary and testis.")
         return False
     return st.checkbox(
@@ -87,16 +51,12 @@ def pirna_option(reference: ReferenceSet, key: str) -> bool:
              "piRNAs are matched last, and the result tells whether the samples show signs of real piRNAs.")
 
 
-def alignment_signature(index_prefix: str, settings, pirnas: bool = False) -> Dict:
+def alignment_signature(reference: ReferenceSet, settings, pirnas: bool = False) -> Dict:
     """What a finished sample depends on besides its reads; used to decide on resuming"""
-    index_files = sorted(Path(index_prefix).parent.glob(f"{Path(index_prefix).name}.*ebwt*"))
     return {
-        'index': str(index_prefix),
-        'index_built': [f.stat().st_mtime for f in index_files],
-        'pirnas': pirnas,
-        **{name: getattr(settings, name) for name in (
-            'mismatches', 'max_alignments', 'suppress_multi', 'report_all',
-            'best_mode', 'strata', 'forward_only')},
+        'reference': str(reference.path),
+        'index_built': [f.stat().st_mtime for f in sorted(reference.path.glob("*.ebwt*"))],
+        'pirnas': pirnas, 'mismatches': settings.mismatches, 'max_alignments': settings.max_alignments,
     }
 
 
@@ -106,36 +66,21 @@ def reads_identity(fastq: Path, uploaded: bool) -> str:
     return f"{Path(fastq).name}, {Path(fastq).stat().st_size} bytes" if uploaded else str(fastq)
 
 
-def record_alignment(results: Dict, reference_set, input_source: str) -> None:
+def record_alignment(results: Dict, reference: ReferenceSet, pirnas: bool, input_source: str) -> None:
     """Keep the settings for the Methods section"""
     done = [r for r in results.values() if r.get('status') == 'success']
     if not done:
         return
-    # align_to_set leaves these options at the defaults of the package
-    settings = config.alignment
     first = done[0]
     methods_log.record('alignment', {
-        'reference_set': reference_set.info if reference_set else None,
-        'reference': reference_name(st.session_state.reference_index),
-        'mismatches': config.alignment.mismatches, 'max_alignments': config.alignment.max_alignments,
-        'pirna': bool(reference_set and st.session_state.get('alignment_pirnas')),
-        'suppress_multi': 0 if reference_set else settings.suppress_multi,
-        'report_all': False if reference_set else settings.report_all,
-        'best_mode': True if reference_set else settings.best_mode,
-        'strata': True if reference_set else settings.strata,
-        'forward_only': True if reference_set else settings.forward_only,
+        'reference_set': reference.info,
+        'mismatches': config.alignment.mismatches, 'max_alignments': config.alignment.max_alignments, 'pirna': pirnas,
+        # align_to_set leaves these options at the defaults of the package
+        'suppress_multi': 0, 'report_all': False, 'best_mode': True, 'strata': True, 'forward_only': True,
         'samples': len(done), 'reads_in': sum(r['stats']['total_reads'] for r in done),
         'reads_aligned': sum(r['stats']['aligned_reads'] for r in done),
         'commands': logged_commands(Path(first['bam_file']).with_name(f"{first['sample']}_alignment.log")),
     }, ['bowtie', 'samtools'], after={'trimming': ['trimming'], 'project': ['data']}.get(input_source, []))
-
-
-def reference_name(index_prefix: str) -> str:
-    """Name of a reference that is not a reference set"""
-    chosen = st.session_state.get('selected_reference') or {}
-    if chosen.get('path') and str(Path(chosen['path']).with_suffix('')) == str(index_prefix):
-        return f"{chosen['name']} ({chosen['source']}, {chosen['sequences']:,} sequences)"
-    return f"the reference '{Path(index_prefix).name}'"
 
 
 def successful_bams(results: Dict) -> list:
@@ -205,193 +150,16 @@ brew install bowtie samtools
         render_alignment_results()
 
 
-def species_index(sets: dict) -> int:
-    """Position of the set to preselect: the demo is human"""
-    codes = [s.info['code'] for s in sets.values()]
-    return codes.index(demo.SPECIES) if demo_reads_loaded() and demo.SPECIES in codes else 0
-
-
 def render_alignment_setup():
     """Render alignment setup section"""
     st.subheader("Reference Setup")
 
-    # Refresh button to rescan databases
-    col_refresh, col_spacer = st.columns([1, 4])
-    with col_refresh:
-        if st.button("🔄 Refresh", help="Rescan reference directories"):
-            from utils.reference_manager import get_reference_manager
-            ref_manager = get_reference_manager()
-            ref_manager.refresh()
-            st.rerun()
-
-    ref_option = st.radio(
-        "Reference Source",
-        options=["Reference set (recommended)", "Single FASTA", "Use existing index", "Build from FASTA"]
-    )
-
-    if ref_option != "Reference set (recommended)":
-        st.session_state.reference_set = None
-        st.session_state.alignment_pirnas = False
-
-    if ref_option == "Reference set (recommended)":
-        sets = {str(s.path): s for s in list_reference_sets(Path(config.paths.reference_dir) / "sets")}
-        if not sets:
-            st.session_state.reference_set = None
-            st.session_state.reference_index = None
-            st.warning("No reference set yet. Add a species on the **🗄️ Databases** page.")
-        else:
-            chosen = st.selectbox("Species", options=list(sets), index=species_index(sets), format_func=lambda p: sets[p].label)
-            st.session_state.reference_set = chosen
-            st.session_state.reference_index = str(Path(chosen) / "hairpin")
-            st.session_state.reference_fasta = str(sets[chosen].mature)
-            if sets[chosen].other is None:
-                st.warning("This set has no other RNAs, so tRNA or rRNA fragments that resemble miRNAs are not removed.")
-            st.session_state.alignment_pirnas = pirna_option(sets[chosen], "alignment_pirna_option")
-            st.caption("Reads are matched exactly to miRNA hairpins, then exactly to other RNAs, and only then "
-                       "with mismatches. Of the settings below, threads, mismatches and max alignments apply.")
-
-    elif ref_option == "Single FASTA":
-        # Get reference manager
-        from utils.reference_manager import get_reference_manager
-        ref_manager = get_reference_manager()
-        ref_manager._auto_detect_references()  # Rescan for new files
-        references = ref_manager.list_references()
-
-        if not references:
-            st.warning("""
-            No reference databases found.
-
-            **To add references:**
-            1. Go to **🗄️ Databases** in the sidebar
-            2. Download from miRBase or RNAcentral
-            3. Return here and click 'Refresh'
-            """)
-            return
-
-        # Show available references with index status
-        st.markdown("**Available Reference Databases:**")
-
-        # Create a nice display
-        ref_data = []
-        for ref in references:
-            ref_path = ref_manager.get_reference_path(ref['id'])
-            has_index = False
-            if ref_path:
-                index_prefix = ref_path.with_suffix('')
-                has_index = (index_prefix.parent / f"{index_prefix.name}.1.ebwt").exists()
-
-            ref_data.append({
-                'id': ref['id'],
-                'name': ref.get('name', ref['id']),
-                'species': ref.get('species', 'Unknown'),
-                'source': ref.get('source', 'Custom'),
-                'sequences': ref.get('sequences', 0),
-                'has_index': has_index,
-                'path': str(ref_path) if ref_path else None
-            })
-
-        # Create selectbox with descriptive options
-        ref_options = {
-            r['id']: f"{'✅' if r['has_index'] else '⚠️'} {r['name']} ({r['species']}, {r['sequences']:,} seqs)"
-            for r in ref_data
-        }
-
-        selected_id = st.selectbox(
-            "Select Reference",
-            options=list(ref_options.keys()),
-            format_func=lambda x: ref_options[x],
-            key="alignment_ref_selector",
-            help="✅ = Index ready, ⚠️ = Index needs to be built"
-        )
-
-        if selected_id:
-            selected_ref = next((r for r in ref_data if r['id'] == selected_id), None)
-
-            if selected_ref:
-                # Show details
-                with st.expander("📋 Reference Details", expanded=False):
-                    col1, col2 = st.columns(2)
-                    with col1:
-                        st.markdown(f"**Name:** {selected_ref['name']}")
-                        st.markdown(f"**Species:** {selected_ref['species']}")
-                        st.markdown(f"**Source:** {selected_ref['source']}")
-                    with col2:
-                        st.markdown(f"**Sequences:** {selected_ref['sequences']:,}")
-                        st.markdown(f"**Index Ready:** {'Yes ✅' if selected_ref['has_index'] else 'No ⚠️'}")
-                    if selected_ref['path']:
-                        st.caption(f"Path: {selected_ref['path']}")
-
-                # Store in session state
-                st.session_state.selected_reference = selected_ref
-                st.session_state.reference_fasta = selected_ref['path']
-
-                if selected_ref['has_index']:
-                    index_prefix = Path(selected_ref['path']).with_suffix('')
-                    st.success(f"✅ Ready for alignment! Index exists for {selected_ref['name']}")
-                    st.session_state.reference_index = str(index_prefix)
-                else:
-                    st.warning(f"⚠️ Bowtie index not found. Please build the index first.")
-
-                    if st.button("🔨 Build Bowtie Index", type="primary", key="build_idx_btn"):
-                        with st.spinner(f"Building index for {selected_ref['name']}... This may take a while."):
-                            ref_path = Path(selected_ref['path'])
-                            index_prefix = ref_path.with_suffix('')
-                            result = build_bowtie_index(ref_path, index_prefix)
-
-                            if result['status'] == 'success':
-                                st.success("✅ Bowtie index built successfully!")
-                                st.session_state.reference_index = str(index_prefix)
-                                st.rerun()
-                            else:
-                                st.error(f"Error building index: {result['error']}")
-
-    elif ref_option == "Use existing index":
-        index_path = st.text_input(
-            "Bowtie Index Prefix",
-            placeholder="/path/to/index/reference",
-            help="Path to existing Bowtie index (without .ebwt extension)"
-        )
-
-        if index_path:
-            # Check if index exists (Bowtie uses .ebwt extension)
-            if Path(f"{index_path}.1.ebwt").exists():
-                st.success("✅ Bowtie index found")
-                st.session_state.reference_index = index_path
-            elif Path(f"{index_path}.1.ebwtl").exists():
-                st.success("✅ Bowtie large index found")
-                st.session_state.reference_index = index_path
-            else:
-                st.error("Index files not found at this location")
-
-    elif ref_option == "Build from FASTA":
-        fasta_file = st.file_uploader(
-            "Upload Reference FASTA",
-            type=['fasta', 'fa', 'fna', 'gz']
-        )
-
-        if fasta_file:
-            output_name = st.text_input(
-                "Index Name",
-                value=fasta_file.name.replace('.fasta', '').replace('.fa', '').replace('.gz', '')
-            )
-
-            if st.button("🔨 Build Index", type="primary"):
-                with st.spinner("Building Bowtie index... This may take a while."):
-                    # Save FASTA file
-                    temp_dir = Path(tempfile.mkdtemp())
-                    fasta_path = temp_dir / fasta_file.name
-                    with open(fasta_path, 'wb') as f:
-                        f.write(fasta_file.getbuffer())
-
-                    # Build index
-                    index_prefix = temp_dir / output_name
-                    result = build_bowtie_index(fasta_path, index_prefix)
-
-                    if result['status'] == 'success':
-                        st.success("Index built successfully!")
-                        st.session_state.reference_index = str(index_prefix)
-                    else:
-                        st.error(f"Error building index: {result['error']}")
+    reference = choose_reference("alignment_species")
+    st.session_state.reference_set = str(reference.path) if reference else None
+    st.session_state.alignment_pirnas = bool(reference) and pirna_option(reference, "alignment_pirna_option")
+    st.session_state.reference_fasta = str(reference.mature) if reference else None
+    st.caption("Each read is given to the first of these that it matches: a miRNA hairpin, another RNA, and then the same "
+               "with mismatches.")
 
     # Alignment Settings
     st.divider()
@@ -409,36 +177,11 @@ def render_alignment_setup():
             help="Number of mismatches allowed in the entire read. For small RNA, 0-1 is recommended."
         )
 
+    with col2:
         max_alignments = st.slider(
             "Max Alignments (-k)",
             1, 100, config.alignment.max_alignments,
             help="Report up to k alignments per read. A low value hides some copies of large miRNA families."
-        )
-
-    with col2:
-        best_mode = st.checkbox(
-            "Best mode (--best)",
-            value=config.alignment.best_mode,
-            help="Report alignments in best-to-worst order"
-        )
-
-        strata = st.checkbox(
-            "Strata mode (--strata)",
-            value=config.alignment.strata,
-            help="Only report alignments in the best stratum (requires --best)"
-        )
-
-        suppress_multi = st.number_input(
-            "Suppress if >m alignments (-m)",
-            min_value=0, max_value=100, value=0,
-            help="Suppress reads with more than m alignments (0=disabled)"
-        )
-
-        genome_reference = st.checkbox(
-            "Reference is a genome (align to both strands)",
-            value=not config.alignment.forward_only,
-            help="Leave off for RNA references such as miRBase or RNAcentral, where a "
-                 "reverse-strand hit is not expression of that RNA"
         )
 
     # Save settings
@@ -446,10 +189,6 @@ def render_alignment_setup():
         config.alignment.threads = threads
         config.alignment.mismatches = mismatches
         config.alignment.max_alignments = max_alignments
-        config.alignment.best_mode = best_mode
-        config.alignment.strata = strata
-        config.alignment.suppress_multi = suppress_multi
-        config.alignment.forward_only = not genome_reference
 
         st.session_state.alignment_settings = config.alignment
         st.success("Settings saved!")
@@ -460,11 +199,12 @@ def render_run_alignment():
     st.subheader("Run Alignment")
 
     # Check prerequisites
-    if not st.session_state.get('reference_index'):
-        st.warning("Please set up a reference index in the Setup tab first.")
+    if not st.session_state.get('reference_set'):
+        st.warning("Choose a reference in the Setup tab first.")
         return
 
-    st.success(f"Reference: {st.session_state.reference_index}")
+    reference = load_reference_set(st.session_state.reference_set)
+    st.success(f"Reference: {reference.label}")
 
     # Check if trimmed files are available from previous step
     trim_output_files = st.session_state.get('trim_output_files')
@@ -610,15 +350,13 @@ def render_run_alignment():
 
             # ── Load any previously completed results (resume support) ──
             # Results made with another reference or other settings must not be mixed in.
-            signature = alignment_signature(
-                st.session_state.reference_index, config.alignment, bool(st.session_state.get('alignment_pirnas')))
+            pirnas = bool(st.session_state.get('alignment_pirnas'))
+            signature = alignment_signature(reference, config.alignment, pirnas)
             results = {}
             if st.session_state.get('alignment_signature') == signature:
                 results = dict(st.session_state.get('alignment_results') or {})
             st.session_state.alignment_signature = signature
-            set_path = st.session_state.get('reference_set')
-            reference_set = load_reference_set(set_path) if set_path else None
-            st.session_state.alignment_reference_set = set_path
+            st.session_state.alignment_reference_set = str(reference.path)
             st.session_state._alignment_running = True
 
             total = len(fastq_files)
@@ -643,15 +381,7 @@ def render_run_alignment():
                 status_text.text(f"Aligning {Path(fastq).name}... ({i+1}/{total})")
 
                 try:
-                    if reference_set:
-                        result = align_to_set(
-                            fastq, reference_set, output_path, bool(st.session_state.get('alignment_pirnas')))
-                    else:
-                        result = run_alignment(
-                            fastq,
-                            Path(st.session_state.reference_index),
-                            output_path
-                        )
+                    result = align_to_set(fastq, reference, output_path, pirnas)
                     results[result['sample']] = {**result, 'reads': reads}
                 except Exception as e:
                     results[sample_name] = {
@@ -675,7 +405,7 @@ def render_run_alignment():
             st.session_state.alignment_bam_files = successful_bams(results)
             st.session_state.alignment_output_dir = str(output_path)
 
-            record_alignment(results, reference_set, input_source)
+            record_alignment(results, reference, pirnas, input_source)
 
             # Show summary
             n_success = sum(1 for r in results.values() if r.get('status') == 'success')
@@ -744,7 +474,6 @@ def render_alignment_results():
             st.markdown("""
             **1. Wrong Reference Database**
             - Check that your reference matches your organism
-            - Verify the reference index was built correctly
             - Current reference: `{}`
 
             **2. Adapters Not Trimmed**
@@ -754,17 +483,15 @@ def render_alignment_results():
 
             **3. Organism Mismatch**
             - Your reads may be from a different organism than the reference
-            - Try using a broader reference (e.g., RNAcentral instead of miRBase)
 
-            **4. Reference Too Restrictive**
-            - miRBase only contains known miRNAs
-            - Try using custom reference or RNAcentral for broader coverage
+            **4. Few Small RNAs in the Sample**
+            - Only known small RNAs are in the reference. Fragments of mRNA or DNA do not align
+            - Look at frequent unknown sequences on the Unaligned Reads page
 
             **5. Alignment Parameters Too Strict**
             - Try increasing allowed mismatches (currently: {})
-            - Disable the -m suppression parameter
             """.format(
-                st.session_state.get('reference_index', 'Not set'),
+                Path(st.session_state.get('alignment_reference_set') or "not set").name,
                 config.alignment.mismatches
             ))
 

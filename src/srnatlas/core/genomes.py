@@ -10,7 +10,6 @@ A genome takes several GB and is shared by all analyses, so it is made once. A
 download that was cut off goes on where it stopped.
 """
 
-import fcntl
 import gzip
 import hashlib
 import json
@@ -19,7 +18,6 @@ import re
 import shutil
 import tempfile
 import time
-from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional
@@ -27,7 +25,7 @@ from typing import Callable, Dict, List, NamedTuple, Optional
 import requests
 
 from .alignment import build_bowtie_index
-from .reference_sets import supported_species
+from .reference_sets import only_one, supported_species
 
 logger = logging.getLogger(__name__)
 
@@ -70,13 +68,6 @@ def list_genomes(root: Path) -> List[Genome]:
 
 def can_be_downloaded(code: str) -> bool:
     return bool(supported_species().get(code, {}).get("genome"))
-
-
-@contextmanager
-def _only_one(path: Path):
-    with open(path, "a") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
-        yield
 
 
 def _fetch(url: str, target: Path, progress: Callable[[str], None], attempts: int = 10) -> None:
@@ -163,7 +154,7 @@ def prepare_genome(code: str, root: Path, fasta: Optional[Path] = None, threads:
     if fasta is None and not (final / "genome.json").is_file() and not species.get("genome"):
         raise ValueError(f"There is no genome to download for '{code}'. Give your own with --fasta")
     Path(root).mkdir(parents=True, exist_ok=True)
-    with _only_one(Path(root) / f".{code}.lock"):
+    with only_one(Path(root) / f".{code}.lock"):
         if (final / "genome.json").is_file():
             if fasta is not None:
                 raise ValueError(f"{final} exists. Use another name, or delete it first")
@@ -176,6 +167,9 @@ def prepare_genome(code: str, root: Path, fasta: Optional[Path] = None, threads:
             download = Path(root) / f".{code}-download"
             progress(f"Downloading the {species['common_name']} genome")
             _fetch(address, download, progress)
+            if _sha256(download) != species["genome_sha256"]:
+                download.unlink()
+                raise ValueError(f"The genome from {address} is damaged. Start again")
             fasta = download
         else:
             source, address = str(fasta), Path(fasta).name

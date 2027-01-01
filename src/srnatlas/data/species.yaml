@@ -1,7 +1,8 @@
 # Sources of the non-miRNA sequences of each supported species.
 # tRNAs are selected by taxid from the RNAcentral copy of GtRNAdb.
 # miRNAs come from the miRBase files in mirbase/.
-# To add a species: add its miRBase code here and its two files to mirbase/.
+# To add a species: add its miRBase code here and its two files to mirbase/, and make a new
+# release with: python -m srnatlas.core.reference_release NAME
 hsa:
   name: Homo sapiens
   common_name: human
@@ -9,6 +10,7 @@ hsa:
   ensembl_ncrna: https://ftp.ensembl.org/pub/release-116/fasta/homo_sapiens/ncrna/Homo_sapiens.GRCh38.ncrna.fa.gz
   assembly: GRCh38, Ensembl 116
   genome: https://ftp.ensembl.org/pub/release-116/fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.primary_assembly.fa.gz
+  genome_sha256: d8c3af0094a7bba6125763bad779ec18a81483c739c6ed122094bdf86c187b92
   rrna: [NR_046235.3]                 # 45S precursor: 18S, 5.8S and 28S
   pirna: true                         # in piRBase, through RNAcentral
 mmu:
@@ -18,6 +20,7 @@ mmu:
   ensembl_ncrna: https://ftp.ensembl.org/pub/release-116/fasta/mus_musculus/ncrna/Mus_musculus.GRCm39.ncrna.fa.gz
   assembly: GRCm39, Ensembl 116
   genome: https://ftp.ensembl.org/pub/release-116/fasta/mus_musculus/dna/Mus_musculus.GRCm39.dna.primary_assembly.fa.gz
+  genome_sha256: c661d19cfdbbee7ffbafa9bffb44581c6306480b9fef7b70e1d9c173782d370f
   rrna: [NR_046233.2]                 # 45S precursor
   pirna: true                         # in piRBase, through RNAcentral
 dre:
@@ -27,5 +30,6 @@ dre:
   ensembl_ncrna: https://ftp.ensembl.org/pub/release-116/fasta/danio_rerio/ncrna/Danio_rerio.GRCz11.ncrna.fa.gz
   assembly: GRCz11, Ensembl 116
   genome: https://ftp.ensembl.org/pub/release-116/fasta/danio_rerio/dna/Danio_rerio.GRCz11.dna.primary_assembly.fa.gz
+  genome_sha256: 12898fc1e12af49918738a5fb4b2c55d9e8aaf53b2cd2074c63f43ec17b1fbad
   rrna: [XR_015496695.1, XR_015496696.1, XR_015484629.1, XR_015484669.2]  # two forms each of 18S and 28S
   # RNAcentral has only 66 piRBase sequences of zebrafish, which do not look like piRNAs

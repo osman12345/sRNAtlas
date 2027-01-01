@@ -101,8 +101,8 @@ def _reference_notes() -> None:
     except ValueError:
         return
     if old:
-        st.info("This reference set was made with an earlier version of sRNAtlas. Fragments of mitochondrial tRNAs and the "
-                "5' end of tRNA-His are missing. Update it on the **Databases** page, then align and count again.")
+        st.info("This reference was made with an earlier version of sRNAtlas, so some tRNA fragments may be missing. Update it on "
+                "the **Databases** page, then align and count again.")
 
 
 def _longest_read() -> Optional[int]:
@@ -118,7 +118,7 @@ def render_trna_fragments() -> None:
     st.subheader("tRNA fragments")
     fragments = fragments_table()
     if fragments is None:
-        st.info("Align to a reference set with other RNAs and count the reads to see tRNA fragments.")
+        st.info("Align to a reference with other RNAs and count the reads to see tRNA fragments.")
         return
     _reference_notes()
     longest = _longest_read()

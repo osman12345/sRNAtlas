@@ -5,13 +5,12 @@
 The demo has four samples of human MCF-7 cells, in normal oxygen and after 48 hours of hypoxia. You can compare your result with the publication ([Camps et al. 2014](https://doi.org/10.1186/1476-4598-13-28)).
 
 1. **Home:** click *Load demo*. The first time, this downloads about 125 MB.
-2. **Databases:** under *Add a species*, click *Homo sapiens (human)*. You need to do this once.
-3. **Trimming:** in *Settings*, click *Run Trimming*. The adapter is already selected.
-4. **Alignment:** keep the human reference set. In *Run Alignment*, click *Start Alignment*.
-5. **Counting:** click *Count small RNAs*.
-6. **DE Analysis:** in *Run Analysis*, click *Run Differential Expression Analysis*. Then open *Demo vs paper*.
+2. **Trimming:** in *Settings*, click *Run Trimming*. The adapter is already selected.
+3. **Alignment:** keep the human reference. In *Run Alignment*, click *Start Alignment*.
+4. **Counting:** click *Count small RNAs*.
+5. **DE Analysis:** in *Run Analysis*, click *Run Differential Expression Analysis*. Then open *Demo vs paper*.
 
-In a hurry? On the **DE Analysis** page, click *Load demo counts* and start at step 6.
+In a hurry? On the **DE Analysis** page, click *Load demo counts* and start at step 5.
 
 ## Analyze your own data
 
@@ -22,13 +21,12 @@ You need FASTQ files and the name of the library kit or its 3' adapter.
 | 1 | Project | Enter a project name. Upload your files and click *Add Files to Project*, or import a study by its accession |
 | 2 | Quality Control | Click *Run QC Analysis* |
 | 3 | Trimming | Choose your library kit and click *Run Trimming* |
-| 4 | Databases | Add your species, once |
-| 5 | Alignment | Choose the reference set and click *Start Alignment* |
-| 6 | Post-Align QC | Click *Run Post-Alignment QC* |
-| 7 | Counting | Click *Count small RNAs*. Remove low counts under *Filtering* |
-| 8 | DE Analysis | Upload a sample table, choose the groups and run the analysis |
-| 9 | Targets, GO/Pathway | Find target genes and their functions |
-| 10 | Reports | Download the report, with the methods text |
+| 4 | Alignment | Choose the species and click *Start Alignment* |
+| 5 | Post-Align QC | Click *Run Post-Alignment QC* |
+| 6 | Counting | Click *Count small RNAs*. Remove low counts under *Filtering* |
+| 7 | DE Analysis | Upload a sample table, choose the groups and run the analysis |
+| 8 | Targets, GO/Pathway | Find target genes and their functions |
+| 9 | Reports | Download the report, with the methods text |
 
 **Save your work** under *Project > Save* before you close the browser tab.
 

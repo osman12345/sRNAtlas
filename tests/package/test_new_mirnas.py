@@ -1,6 +1,7 @@
 """Genomes and the search for new miRNAs."""
 
 import gzip
+import hashlib
 import json
 import random
 import shutil
@@ -192,6 +193,13 @@ def test_download_goes_on_after_an_interruption(tmp_path, monkeypatch):
 
     monkeypatch.setattr(genomes.requests, "get", get)
     monkeypatch.setattr(genomes.time, "sleep", lambda s: None)
+    with pytest.raises(ValueError, match="damaged"):  # not the genome of Ensembl
+        prepare_genome("dre", tmp_path)
+    assert not [p for p in tmp_path.iterdir() if p.name != ".dre.lock"]
+    asked.clear()
+    species = genomes.supported_species()
+    dre = {**species["dre"], "genome_sha256": hashlib.sha256(content).hexdigest()}
+    monkeypatch.setattr(genomes, "supported_species", lambda: {**species, "dre": dre})
     genome = prepare_genome("dre", tmp_path)
     assert asked == [0, 20_000, 40_000] and genome.info["bases"] == 200_000
     assert genome.info["assembly"].startswith("GRCz11") and genome.info["address"].endswith("primary_assembly.fa.gz")
