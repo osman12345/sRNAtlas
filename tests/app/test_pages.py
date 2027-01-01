@@ -635,8 +635,9 @@ def test_databases_page(tmp_path, monkeypatch):
     monkeypatch.setattr(config.paths, "reference_dir", tmp_path)
     app = page("database_module", "render_database_page")
     overview = app.dataframe[0].value.set_index("RNA")
-    assert overview.loc["miRNA", ["Resource", "Human"]].tolist() == ["miRBase 23.1", 2789]
-    assert overview["Zebrafish"].sum() + 376 == sum(release()["species"]["dre"]["sequences"].values())
+    assert overview.loc["Mature miRNAs", ["Resource", "Human"]].tolist() == ["miRBase 23.1", 2789]
+    for code, name in (("hsa", "Human"), ("mmu", "Mouse"), ("dre", "Zebrafish")):  # every sequence is in one row
+        assert overview[name].sum() == sum(release()["species"][code]["sequences"].values())
     assert sum("Ready to use" in m.value for m in app.markdown) == 3
     assert [b.label for b in app.button if b.label in ("🔄 Update", "➕ Add piRNAs")] == ["➕ Add piRNAs"] * 2
     assert not (tmp_path / "sets").exists()

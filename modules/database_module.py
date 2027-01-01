@@ -17,10 +17,16 @@ from srnatlas.core.reference_sets import (
 
 # What the overview shows: label, resource with its version, and the types of RNA in the set. None: all others
 OVERVIEW = (
-    ("miRNA", "miRBase {miRBase}", ("mature",)),
+    ("miRNA hairpins", "miRBase {miRBase}", ("hairpin",)),
+    ("Mature miRNAs", "miRBase {miRBase}", ("mature",)),
     ("tRNA", "GtRNAdb, through RNAcentral {RNAcentral}", ("tRNA",)),
     ("rRNA", "NCBI and Ensembl {Ensembl}", ("rRNA",)),
-    ("snoRNA, snRNA, Y RNA and others", "Ensembl {Ensembl}", None),
+    ("snoRNA", "Ensembl {Ensembl}", ("snoRNA",)),
+    ("snRNA", "Ensembl {Ensembl}", ("snRNA",)),
+    ("Y RNA", "Ensembl {Ensembl}", ("Y_RNA",)),
+    ("7SL and 7SK RNA", "Ensembl {Ensembl}", ("7SL_RNA", "7SK_RNA")),
+    ("Mitochondrial tRNA and rRNA", "Ensembl {Ensembl}", ("Mt_tRNA", "Mt_rRNA")),
+    ("Other small RNAs", "Ensembl {Ensembl}", None),
 )
 TYPES = {'hairpin': "miRNA hairpins", 'mature': "mature miRNAs", 'Mt_tRNA': "mitochondrial tRNA", 'Mt_rRNA': "mitochondrial rRNA"}
 
@@ -58,7 +64,7 @@ def render_database_page():
 def render_overview() -> None:
     """One table with what is in the release"""
     species = supported_species()
-    shown = {kind for _, _, kinds in OVERVIEW for kind in kinds or ()} | {'hairpin'}
+    shown = {kind for _, _, kinds in OVERVIEW for kind in kinds or ()}
     rows = []
     for label, resource, kinds in OVERVIEW:
         row = {'RNA': label, 'Resource': resource.format(**release()['versions'])}
@@ -67,8 +73,12 @@ def render_overview() -> None:
             row[info['common_name'].capitalize()] = sum(
                 n for kind, n in counts.items() if (kind in kinds if kinds else kind not in shown))
         rows.append(row)
-    st.dataframe(rows, hide_index=True, column_config={
+    # Tall enough for all rows, so that nothing has to be scrolled
+    st.dataframe(rows, hide_index=True, height=35 * (len(rows) + 1) + 3, column_config={
         info['common_name'].capitalize(): st.column_config.NumberColumn(format="localized") for info in species.values()})
+    st.caption("**These are numbers of sequences, not of genes.** They include many copies and pseudogenes, for example of Y RNA, "
+               "7SL RNA and snRNA in human, and of tRNA and 5S rRNA in zebrafish. The copies help to recognise fragments of these "
+               "RNAs. Do not compare the species with these numbers, because they are not annotated equally well.")
 
 
 def render_species(code: str, species: dict, reference: ReferenceSet, bowtie_ok: bool) -> None:
@@ -98,13 +108,9 @@ def render_species(code: str, species: dict, reference: ReferenceSet, bowtie_ok:
 
 
 def render_sources() -> None:
-    """All counts and addresses"""
+    """Addresses, dates and checksums"""
     species = supported_species()
-    with st.expander("All RNA types and sources"):
-        counts = {info['common_name'].capitalize(): release()['species'][code]['sequences'] for code, info in species.items()}
-        kinds = dict.fromkeys(kind for c in counts.values() for kind in c)
-        st.dataframe([{'RNA type': type_name(kind), **{name: c.get(kind, 0) for name, c in counts.items()}} for kind in kinds],
-                     hide_index=True)
+    with st.expander("Addresses and checksums of the sources"):
         st.caption(f"miRNAs: [miRBase](https://mirbase.org/download/) {release()['versions']['miRBase']}. Other RNAs:")
         st.dataframe([
             {'Species': info['common_name'].capitalize(), 'Source': s['name'], 'Address': s['address'],

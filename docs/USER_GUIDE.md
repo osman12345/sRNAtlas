@@ -69,6 +69,15 @@ The **sRNAtlas reference** comes with the app. Human, mouse and zebrafish are re
 | snoRNA, snRNA, Y RNA and others | Ensembl 116 |
 | piRNA (optional) | piRBase, through RNAcentral 28 |
 
+The table on the page shows **numbers of sequences, not of genes**. Identical sequences are counted once, except for miRNAs, which miRBase lists by name. Some numbers are large because the databases include copies and pseudogenes:
+
+- **Y RNA and 7SL RNA in human:** hundreds of sequences, nearly all from pseudogenes. Only four Y RNA genes are known to be functional.
+- **snRNA in human:** mostly pseudogenes of U6 and other snRNAs.
+- **tRNA in zebrafish:** the genome has [thousands of predicted tRNA genes](https://academic.oup.com/nar/article/52/17/10575/7710920). It is not clear whether all are used.
+- **rRNA in zebrafish:** nearly all are variants of 5S rRNA, which has [thousands of gene copies](https://pmc.ncbi.nlm.nih.gov/articles/PMC5340908).
+
+The copies stay in the reference because they help to recognise fragments of these RNAs. They do not take reads from miRNAs: a read that matches a miRNA hairpin exactly is always given to the miRNA. In two human demo samples, every miRNA count was the same with and without the copies. Do not use the numbers to compare species, because these are not annotated equally well.
+
 - **piRNAs** (human and mouse): click **Add piRNAs**. Add them only if you study ovary or testis.
 - **Genome:** only needed to look for new miRNAs. All other analyses work without it. Click **Get genome** on the card of your species. The genome is downloaded from Ensembl (410 to 882 MB) and indexed in the background, which can take an hour. You can leave the page or close the browser. If you click **Stop**, the download so far is kept. See *New miRNAs*.
 - **Updates:** if *Update available* is shown, your copy is from an earlier version of sRNAtlas. Click **Update**, then align your samples again.
