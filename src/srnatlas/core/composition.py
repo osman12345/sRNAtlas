@@ -4,18 +4,22 @@ Order of preference: exact match to a miRNA hairpin, exact match to another RNA,
 then the same two with one mismatch, and so on. An exact tRNA fragment is
 therefore never reported as a miRNA with a mismatch, and an exact miRNA is never
 lost to the snoRNA or tRNA gene it overlaps.
+
+piRNAs are optional and come last, without mismatches: many annotated piRNAs are
+fragments of other RNAs.
 """
 
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import Dict
+from typing import Dict, Optional
 
 import pandas as pd
 
 from .alignment import run_alignment, sample_name_from_fastq
 from .alignments import iter_alignments
 from .isomirs import OTHER_RNA_SEPARATOR
+from .pirnas import PIRNA_LENGTHS
 
 HAIRPIN_REST = "miRNA hairpin, outside mature"
 UNASSIGNED = "unassigned"
@@ -30,8 +34,9 @@ def _samtools(*arguments) -> None:
 def align_by_priority(
     fastq: Path, hairpin_index: Path, other_index: Path, output_dir: Path,
     threads: int = 4, mismatches: int = 1, max_alignments: int = 50,
+    pirna_index: Optional[Path] = None,
 ) -> Dict:
-    """Align one sample to both indexes; same result layout as ``run_alignment``.
+    """Align one sample to the indexes; same result layout as ``run_alignment``.
 
     The BAM holds every read once (plus its secondary hits), aligned or not.
     """
@@ -64,24 +69,43 @@ def align_by_priority(
                     break
                 reads = Path(left)
             unaligned.unlink(missing_ok=True)
-            if left:
-                rest = Path(temporary) / "rest.bam"
+            missed = step["stats"]["not_aligned"] if left else 0
+            rest = Path(temporary) / "rest.bam"
+            if left and pirna_index:
+                shortest, longest = PIRNA_LENGTHS
+                candidates, others = (Path(temporary) / f"{name}.bam" for name in ("candidates", "others"))
+                _samtools("view", "-b", "-f", 4, "-e", f"length(seq)>={shortest} && length(seq)<={longest}",
+                          "-o", candidates, "-U", others, step["bam_file"])
+                reads = Path(temporary) / "candidates.fq"
+                _samtools("fastq", "-0", reads, candidates)
+                if reads.stat().st_size:
+                    step = run_alignment(reads, pirna_index, Path(temporary) / "pirna", threads=threads,
+                                         mismatches=0, max_alignments=max_alignments)
+                    if step["status"] != "success":
+                        return {**result, "error": step["error"]}
+                    log.append((Path(temporary) / "pirna" / "candidates_alignment.log").read_text())
+                    parts.append(Path(step["bam_file"]))
+                    missed -= step["stats"]["total_reads"] - step["stats"]["not_aligned"]
+                _samtools("view", "-b", "-f", 4, "-o", rest, others)
+                parts.append(rest)
+            elif left:
                 _samtools("view", "-b", "-f", 4, "-o", rest, step["bam_file"])
                 parts.append(rest)
                 reads.replace(unaligned)
             _samtools("merge", "-f", "-@", threads, "-o", bam, *parts)
             _samtools("index", bam)
+            if missed and not unaligned.exists():
+                _samtools("fastq", "-f", 4, "-0", unaligned, bam)
             (output_dir / f"{sample}_alignment.log").write_text("\n".join(log))
     except (RuntimeError, OSError) as error:
         return {**result, "error": str(error)}
 
-    missed = step["stats"]["not_aligned"] if left else 0
     stats = {
         "total_reads": total, "aligned_reads": total - missed, "not_aligned": missed, "suppressed": 0,
         "alignment_rate": 100 * (total - missed) / total if total else 0.0,
     }
     return {**result, "status": "success", "bam_file": str(bam), "stats": stats,
-            "unaligned_file": str(unaligned) if left else None, "bam_read_count": total - missed}
+            "unaligned_file": str(unaligned) if missed else None, "bam_read_count": total - missed}
 
 
 def rna_composition(bam_files: Dict[str, Path], mirna_counts: pd.DataFrame) -> pd.DataFrame:

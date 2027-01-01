@@ -15,7 +15,7 @@ from typing import List, Optional
 from . import steps
 from .config import ConfigError, load_config
 from .core.demo import write_demo_project
-from .core.reference_sets import build_reference_set, load_reference_set, supported_species
+from .core.reference_sets import add_pirnas, build_reference_set, load_reference_set, supported_species
 from .jobs import package_environment, worker_main
 from .workflow import workflow_command
 
@@ -55,6 +55,8 @@ def _parser() -> argparse.ArgumentParser:
     reference.add_argument("--hairpin", type=Path, help="your own hairpin FASTA")
     reference.add_argument("--mature", type=Path, help="your own mature miRNA FASTA")
     reference.add_argument("--other", type=Path, help="FASTA of other RNAs, sequences named type|name")
+    reference.add_argument("--pirna", nargs="?", const=True, default=False, type=Path, metavar="FASTA",
+                           help="add piRNAs, from piRBase (human and mouse) or your own FASTA. Also works for a set that exists")
     reference.add_argument("--threads", type=int, default=4)
 
     demo = commands.add_parser("demo", help="download the demo data (MCF-7 cells, hypoxia)")
@@ -85,10 +87,15 @@ def main(argv: Optional[List[str]] = None) -> int:
             worker_main(args.folder)
             return 0
         if args.command == "reference":
-            made = build_reference_set(
-                args.code, args.outdir, args.hairpin, args.mature, args.other, args.threads)
+            existing = args.outdir / args.code
+            if args.pirna and (existing / "reference.json").is_file() and not (args.hairpin or args.mature or args.other):
+                made = add_pirnas(existing, None if args.pirna is True else args.pirna, args.threads)
+            else:
+                made = build_reference_set(
+                    args.code, args.outdir, args.hairpin, args.mature, args.other, args.threads, pirna=args.pirna)
             print(json.dumps(made.info["sequences"], indent=2))
-            print(f"Use it in your configuration:\n\nreference:\n  set: {made.path.resolve()}")
+            print(f"Use it in your configuration:\n\nreference:\n  set: {made.path.resolve()}"
+                  + ("\n  pirna: true" if made.pirna else ""))
             return 0
         if args.command == "demo":
             load_reference_set(args.reference)

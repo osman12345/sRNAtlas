@@ -59,8 +59,8 @@ def run_alignment(fastq_file: Path, index_prefix: Path, output_dir: Path, settin
     )
 
 
-def align_to_set(fastq_file: Path, reference: ReferenceSet, output_dir: Path) -> Dict:
-    """Align one sample to a reference set: miRNAs first, then other RNAs"""
+def align_to_set(fastq_file: Path, reference: ReferenceSet, output_dir: Path, pirnas: bool = False) -> Dict:
+    """Align one sample to a reference set: miRNAs first, then other RNAs, then piRNAs"""
     fastq_file = validate_safe_path(fastq_file, must_exist=True)
     output_dir = validate_safe_path(output_dir)
     settings = config.alignment
@@ -71,15 +71,29 @@ def align_to_set(fastq_file: Path, reference: ReferenceSet, output_dir: Path) ->
             mismatches=settings.mismatches, max_alignments=settings.max_alignments)
     return align_by_priority(
         fastq_file, hairpins, reference.path / "other_rna", output_dir, threads=settings.threads,
-        mismatches=settings.mismatches, max_alignments=settings.max_alignments)
+        mismatches=settings.mismatches, max_alignments=settings.max_alignments,
+        pirna_index=reference.path / "pirna" if pirnas else None)
 
 
-def alignment_signature(index_prefix: str, settings) -> Dict:
+def pirna_option(reference: ReferenceSet, key: str) -> bool:
+    """Ask whether to look for piRNAs"""
+    if reference.pirna is None or reference.other is None:
+        st.caption("To look for piRNAs, first add them to this reference set on the **Databases** page. They are found in "
+                   "ovary and testis.")
+        return False
+    return st.checkbox(
+        "Also look for piRNAs", value=False, key=key,
+        help="For ovary and testis. Elsewhere, reads that match an annotated piRNA are nearly always fragments of other RNAs. "
+             "piRNAs are matched last, and the result tells whether the samples show signs of real piRNAs.")
+
+
+def alignment_signature(index_prefix: str, settings, pirnas: bool = False) -> Dict:
     """What a finished sample depends on besides its reads; used to decide on resuming"""
     index_files = sorted(Path(index_prefix).parent.glob(f"{Path(index_prefix).name}.*ebwt*"))
     return {
         'index': str(index_prefix),
         'index_built': [f.stat().st_mtime for f in index_files],
+        'pirnas': pirnas,
         **{name: getattr(settings, name) for name in (
             'mismatches', 'max_alignments', 'suppress_multi', 'report_all',
             'best_mode', 'strata', 'forward_only')},
@@ -104,6 +118,7 @@ def record_alignment(results: Dict, reference_set, input_source: str) -> None:
         'reference_set': reference_set.info if reference_set else None,
         'reference': reference_name(st.session_state.reference_index),
         'mismatches': config.alignment.mismatches, 'max_alignments': config.alignment.max_alignments,
+        'pirna': bool(reference_set and st.session_state.get('alignment_pirnas')),
         'suppress_multi': 0 if reference_set else settings.suppress_multi,
         'report_all': False if reference_set else settings.report_all,
         'best_mode': True if reference_set else settings.best_mode,
@@ -216,6 +231,7 @@ def render_alignment_setup():
 
     if ref_option != "Reference set (recommended)":
         st.session_state.reference_set = None
+        st.session_state.alignment_pirnas = False
 
     if ref_option == "Reference set (recommended)":
         sets = {str(s.path): s for s in list_reference_sets(Path(config.paths.reference_dir) / "sets")}
@@ -230,6 +246,7 @@ def render_alignment_setup():
             st.session_state.reference_fasta = str(sets[chosen].mature)
             if sets[chosen].other is None:
                 st.warning("This set has no other RNAs, so tRNA or rRNA fragments that resemble miRNAs are not removed.")
+            st.session_state.alignment_pirnas = pirna_option(sets[chosen], "alignment_pirna_option")
             st.caption("Reads are matched exactly to miRNA hairpins, then exactly to other RNAs, and only then "
                        "with mismatches. Of the settings below, threads, mismatches and max alignments apply.")
 
@@ -593,7 +610,8 @@ def render_run_alignment():
 
             # ── Load any previously completed results (resume support) ──
             # Results made with another reference or other settings must not be mixed in.
-            signature = alignment_signature(st.session_state.reference_index, config.alignment)
+            signature = alignment_signature(
+                st.session_state.reference_index, config.alignment, bool(st.session_state.get('alignment_pirnas')))
             results = {}
             if st.session_state.get('alignment_signature') == signature:
                 results = dict(st.session_state.get('alignment_results') or {})
@@ -626,7 +644,8 @@ def render_run_alignment():
 
                 try:
                     if reference_set:
-                        result = align_to_set(fastq, reference_set, output_path)
+                        result = align_to_set(
+                            fastq, reference_set, output_path, bool(st.session_state.get('alignment_pirnas')))
                     else:
                         result = run_alignment(
                             fastq,

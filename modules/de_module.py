@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from modules import methods_log
 from modules.counting_module import sample_columns, set_count_matrix
 from modules.demo_module import render_paper_comparison
+from modules.small_rna_module import MIRNAS, analysed_rnas
 from srnatlas.core import demo
 from srnatlas.core.differential import (
     apply_global_fdr, run_pydeseq2_analysis, significance_column,
@@ -276,6 +277,8 @@ def render_run_de():
     # Show data summary
     sample_cols = sample_columns(counts)
     st.success(f"Ready: {len(counts)} features, {len(sample_cols)} samples")
+    if analysed_rnas() != MIRNAS:
+        st.info(f"The counts are of: {analysed_rnas()}. Change this on the **Counting** page.")
 
     metadata_samples = set(index_by_sample(metadata).index.astype(str))
     without_metadata = [s for s in sample_cols if str(s) not in metadata_samples]

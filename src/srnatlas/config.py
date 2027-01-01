@@ -73,7 +73,10 @@ def load_config(path: Path) -> Dict[str, Any]:
         raise ConfigError(problem)
 
     reference = config["reference"]
-    if set(reference) == {"set"}:
+    if "set" in reference and set(reference) <= {"set", "pirna"}:
+        pirna = reference.get("pirna", False)
+        if not isinstance(pirna, bool):
+            raise ConfigError("With a reference set, 'pirna' is true or false. Add your own piRNAs to the set instead.")
         try:
             chosen = load_reference_set((path.parent / reference["set"]).resolve())
         except ValueError as error:
@@ -81,10 +84,17 @@ def load_config(path: Path) -> Dict[str, Any]:
         reference = {"hairpin": chosen.hairpin, "mature": chosen.mature}
         if chosen.other:
             reference["other"] = chosen.other
+        if pirna:
+            if not (chosen.pirna and chosen.other):
+                raise ConfigError(f"{chosen.path} has no piRNAs. Add them with: "
+                                  f"srnatlas reference {chosen.info['code']} --pirna --outdir {chosen.path.parent}")
+            reference["pirna"] = chosen.pirna
         config["reference_info"] = chosen.info
         config["reference"] = reference
-    if set(reference) not in ({"hairpin", "mature"}, {"hairpin", "mature", "other"}, {"fasta"}):
-        raise ConfigError("'reference' needs one of: set; hairpin and mature (other is optional); fasta")
+    if set(reference) not in ({"hairpin", "mature"}, {"hairpin", "mature", "other"},
+                              {"hairpin", "mature", "other", "pirna"}, {"fasta"}):
+        raise ConfigError("'reference' needs one of: set (pirna is optional); hairpin and mature (other is optional, "
+                          "and pirna after other); fasta")
     for key in reference:
         reference[key] = str((path.parent / reference[key]).resolve())
         if not Path(reference[key]).is_file():

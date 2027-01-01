@@ -12,13 +12,19 @@ srnatlas reference hsa --outdir references    # also: mmu (mouse), dre (zebrafis
 |---|---|---|
 | `hairpin.fa`, `mature.fa` | miRNAs | miRBase 23.1, included in sRNAtlas |
 | `other_rna.fa` | rRNA, tRNA, snoRNA, snRNA, Y RNA and others | Ensembl 116, NCBI, RNAcentral 28 (GtRNAdb) |
+| `pirna.fa` | piRNAs, only with `--pirna` | RNAcentral 28 (piRBase) |
 | `reference.json` | Addresses, dates and checksums | |
 
 - **Other species:** any miRBase code works, for example `srnatlas reference rno`.
   The set then holds miRNAs only and uses the current miRBase release.
 - **Your own files:** `srnatlas reference my_name --hairpin h.fa --mature m.fa --other o.fa`.
   Name the other RNAs `type|name`, for example `tRNA|Ala-AGC-1`.
-- An existing set is never changed. Keep one set for a whole project: names and
+- **piRNAs:** `srnatlas reference hsa --pirna` adds them, also to a set you already have
+  (human and mouse). For other species, give your own file: `--pirna pirnas.fa`. They are
+  meant for ovary and testis.
+- **Sets made with an earlier version:** update them on the *Databases* page of the app, or
+  make them again in a new folder. Then align your samples again.
+- An existing set is otherwise never changed. Keep one set for a whole project: names and
   sequences differ between miRBase releases.
 
 ## Demo
@@ -43,17 +49,19 @@ outdir: results
 
 reference:
   set: references/hsa       # made with `srnatlas reference`
+  # pirna: true             # also look for piRNAs; the set must have them
 # reference:                # or files: miRNAs, optionally with other RNAs
 #   hairpin: hairpin.fa
 #   mature: mature.fa
 #   other: other_rna.fa
+#   pirna: pirnas.fa        # optional; needs `other`
 # reference:                # or a single FASTA, counted per sequence (not a genome)
 #   fasta: sequences.fa
 
 trimming:                   # optional; defaults shown
   adapter: TGGAATTCTCGGGTGCCAAGG
   min_length: 18
-  max_length: 35
+  max_length: 35            # 50 to keep tRNA halves
   quality: 20
   clip_5p: 0                # NEXTFLEX v3: 4
   clip_3p: 0                # NEXTFLEX v3: 4
@@ -94,6 +102,10 @@ command again continues an interrupted run and repeats only what changed.
 |---|---|
 | `counts/counts.csv` | Reads per feature and sample |
 | `counts/isomirs.csv` | Reads per isomiR (miRNA references only) |
+| `counts/trna_fragments.csv` | Reads per tRNA fragment, with its tRNAs, type and position (with other RNAs) |
+| `counts/trna_groups.csv` | The same per tRNA and type, for example `Gly-GCC 5'-half` |
+| `counts/pirnas.csv` | Reads per annotated piRNA (with piRNAs) |
+| `counts/pirna_check.csv` | Whether each sample shows signs of real piRNAs (with piRNAs) |
 | `counts/rna_types.csv` | Reads per RNA type; each column adds up to all trimmed reads |
 | `de/differential_expression.csv` | DESeq2 results, test against reference |
 | `de/normalized_counts.csv` | DESeq2-normalised counts |
@@ -122,6 +134,12 @@ duplicate rate and a warning when the UMIs are too short or look wrong.
   overlap, allowing the start to differ by 2 nt and the end by 4 nt.
 - Mature miRNAs with identical sequences cannot be told apart and are reported
   as one feature, for example `hsa-miR-X-5p/hsa-miR-Y-5p`.
+- tRNA fragments are reads of 16 nt or more that match a mature tRNA exactly. The types
+  follow MINTmap. See *tRNA fragments* in the [user guide](USER_GUIDE.md).
+- piRNAs are matched last, exactly, with reads of 24 to 32 nt. Do not interpret them in
+  samples where `pirna_check.csv` gives no sign of piRNAs.
+- Differential expression in the workflow is for miRNAs. To compare tRNA fragments or
+  piRNAs, open the job in the app and choose them under *RNAs to analyse*.
 
 ## Not included yet
 

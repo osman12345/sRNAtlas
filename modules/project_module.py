@@ -35,6 +35,11 @@ SAVEABLE_KEYS = [
     'annotated_counts',
     'sample_stats',
     'rna_composition',
+    'mirna_counts',
+    'trna_fragments',
+    'pirna_counts',
+    'pirna_check',
+    'analysed_rnas',
     'sample_metadata',
     'annotations',
 
@@ -347,6 +352,10 @@ Tool Version: {config.version}
             if st.session_state.get('count_matrix') is not None:
                 counts = st.session_state.count_matrix
                 zf.writestr('results/count_matrix.csv', counts.to_csv())
+
+            for key in ('trna_fragments', 'pirna_counts', 'pirna_check'):
+                if st.session_state.get(key) is not None:
+                    zf.writestr(f'results/{key}.csv', st.session_state[key].to_csv(index=key != 'trna_fragments'))
 
             # Annotated counts
             if st.session_state.get('annotated_counts') is not None:

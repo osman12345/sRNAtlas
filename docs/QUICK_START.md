@@ -8,7 +8,7 @@ The demo has four samples of human MCF-7 cells, in normal oxygen and after 48 ho
 2. **Databases:** under *Add a species*, click *Homo sapiens (human)*. You need to do this once.
 3. **Trimming:** in *Settings*, click *Run Trimming*. The adapter is already selected.
 4. **Alignment:** keep the human reference set. In *Run Alignment*, click *Start Alignment*.
-5. **Counting:** click *Count miRNAs*.
+5. **Counting:** click *Count small RNAs*.
 6. **DE Analysis:** in *Run Analysis*, click *Run Differential Expression Analysis*. Then open *Demo vs paper*.
 
 In a hurry? On the **DE Analysis** page, click *Load demo counts* and start at step 6.
@@ -25,7 +25,7 @@ You need FASTQ files and the name of the library kit or its 3' adapter.
 | 4 | Databases | Add your species, once |
 | 5 | Alignment | Choose the reference set and click *Start Alignment* |
 | 6 | Post-Align QC | Click *Run Post-Alignment QC* |
-| 7 | Counting | Click *Count miRNAs*. Remove low counts under *Filtering* |
+| 7 | Counting | Click *Count small RNAs*. Remove low counts under *Filtering* |
 | 8 | DE Analysis | Upload a sample table, choose the groups and run the analysis |
 | 9 | Targets, GO/Pathway | Find target genes and their functions |
 | 10 | Reports | Download the report, with the methods text |

@@ -22,7 +22,7 @@
   <a href="#citation">Citation</a>
 </p>
 
-sRNAtlas is a free, open-source tool for small RNA sequencing data, mainly miRNAs. You need no programming skills to use the app. It trims and aligns your reads, counts miRNAs and isomiRs, finds differences between groups and predicts target genes. It then writes the methods text, with the settings and software versions you used.
+sRNAtlas is a free, open-source tool for small RNA sequencing data, mainly miRNAs. You need no programming skills to use the app. It trims and aligns your reads, counts miRNAs, isomiRs and tRNA fragments, finds differences between groups and predicts target genes. It then writes the methods text, with the settings and software versions you used.
 
 ## Quick start
 
@@ -50,7 +50,7 @@ With Docker, run `docker compose up -d` in the sRNAtlas folder instead. See [Ins
 | Trim | Trimming | Cutadapt, with adapters of common library kits. Optional removal of PCR duplicates with UMIs |
 | Add a reference | Databases | Ready-made sets for human, mouse and zebrafish. Other miRBase species or your own files |
 | Align | Alignment, Post-Align QC | Bowtie 1. Each read goes to its best match, miRNA or other RNA |
-| Count | Counting | miRNAs with their isomiRs, and reads per RNA type |
+| Count | Counting | miRNAs with their isomiRs, tRNA fragments, piRNAs, and reads per RNA type |
 | Compare groups | DE Analysis | pyDESeq2, with optional adjustment for batches |
 | Look closer | isomiR, Unaligned Reads | isomiRs, arm switching and frequent unknown sequences |
 | Find targets | Targets, GO/Pathway | TargetScan, seed sites or miRanda. GO and KEGG with g:Profiler |
@@ -67,8 +67,9 @@ With Docker, run `docker compose up -d` in the sRNAtlas folder instead. See [Ins
 
 ### Limits
 
-- Quantification is for miRNAs. piRNAs and siRNAs can be counted with your own FASTA file.
-- Reads are aligned to known RNAs, not to the genome. New miRNAs cannot be found.
+- Reads are aligned to known RNAs, not to the genome. New miRNAs and piRNAs cannot be found.
+- piRNAs are for ovary and testis of human and mouse. For other species, use your own piRNA file.
+- siRNAs can only be counted with your own FASTA file.
 - The app has no login. See [Use on a server](docs/INSTALLATION.md#use-on-a-server) before you share it on a network.
 
 ## Command line
@@ -81,7 +82,7 @@ srnatlas reference hsa --outdir references
 srnatlas run config.yaml --cores 8
 ```
 
-It gives counts, isomiRs, RNA types, differential expression, isomiR usage and arm switching. See [Command line](docs/COMMAND_LINE.md) for the configuration file and a demo.
+It gives counts, isomiRs, tRNA fragments, piRNAs, RNA types, differential expression, isomiR usage and arm switching. See [Command line](docs/COMMAND_LINE.md) for the configuration file and a demo.
 
 ## Documentation
 

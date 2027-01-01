@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from modules import methods_log
 from modules.mirna_lookup import choose_significant, sequences_of, targetscan_table
+from modules.small_rna_module import only_mirnas
 from srnatlas.core import targets
 from srnatlas.core.mirnas import species_code
 from srnatlas.core.reference_sets import supported_species
@@ -60,7 +61,7 @@ def render_target_input():
     if source == "From DE Results":
         if st.session_state.get('de_results') is None:
             st.warning("No DE results available. Run DE analysis first.")
-        else:
+        elif only_mirnas("Target prediction"):
             names = choose_significant()
             mirnas = sequences_of(names)
             missing = [n for n in names if n not in mirnas]
