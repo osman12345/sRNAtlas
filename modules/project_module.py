@@ -66,7 +66,6 @@ SAVEABLE_KEYS = [
 
     # Settings
     'analysis_settings',
-    'active_reference',
 
     # Project info
     'project_name',

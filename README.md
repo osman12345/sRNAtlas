@@ -48,7 +48,7 @@ With Docker, run `docker compose up -d` in the sRNAtlas folder instead. See [Ins
 | Get reads | Project | Upload FASTQ files, or import a study from GEO, SRA, ENA, DDBJ or ArrayExpress by its accession |
 | Check quality | Quality Control | Read length, quality, adapters and outlier samples |
 | Trim | Trimming | Cutadapt, with adapters of common library kits. Optional removal of PCR duplicates with UMIs |
-| Add a reference | Databases | Ready-made sets for human, mouse and zebrafish. Other miRBase species or your own files |
+| Use a standard reference | Databases | Human, mouse and zebrafish are included, as one fixed release. Other miRBase species or your own files |
 | Align | Alignment, Post-Align QC | Bowtie 1. Each read goes to its best match, miRNA or other RNA |
 | Count | Counting | miRNAs with their isomiRs, tRNA fragments, piRNAs, and reads per RNA type |
 | Compare groups | DE Analysis | pyDESeq2, with optional adjustment for batches |

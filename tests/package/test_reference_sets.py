@@ -9,12 +9,14 @@ import pytest
 import yaml
 
 from srnatlas.cli import main
-from srnatlas.core import reference_sets
+from srnatlas.core import reference_release, reference_sets
 from srnatlas.core.composition import HAIRPIN_REST, UNASSIGNED, align_by_priority, rna_composition
 from srnatlas.core.isomirs import isomir_matrix, locate_matures, mirna_matrix
+from srnatlas.core.reference_release import _ensembl_type, _type_unnamed_copies
 from srnatlas.core.reference_sets import (
-    _ensembl_type, _type_unnamed_copies, build_reference_set, supported_species,
+    build_reference_set, ensure_reference_set, outdated, release, supported_species, update_reference_set,
 )
+from srnatlas.core.trna_fragments import parse_trna
 from tests.package.test_known_answers import ADAPTER, rc, rna, write_fasta, write_fastq
 
 pytestmark = pytest.mark.skipif(
@@ -112,13 +114,77 @@ def test_bundled_mirbase(tmp_path, code):
     assert len(named) == files["mature"].count(b">")
 
 
-def test_failed_download_leaves_nothing(tmp_path, monkeypatch):
+@pytest.fixture
+def offline(monkeypatch):
     def fail(*_, **__):
-        raise ValueError("offline")
-    monkeypatch.setattr(reference_sets, "_download", fail)
-    with pytest.raises(ValueError, match="offline"):
+        raise AssertionError("tried to use the internet")
+    monkeypatch.setattr(reference_sets.requests, "get", fail)
+
+
+@pytest.mark.parametrize("code", list(supported_species()))
+def test_supported_species_need_no_download(tmp_path, offline, code):
+    made = ensure_reference_set(code, tmp_path)
+    assert made.info["release"] == release()["release"] in made.label and not outdated(made)
+    assert made.info["sequences"] == release()["species"][code]["sequences"]
+    assert min(made.info["sequences"][k] for k in ("mature", "rRNA", "tRNA", "snoRNA", "snRNA", "Y_RNA")) > 1
+    assert made.info["sequences"]["Mt_tRNA"] == 22
+    assert len(made.info["sources"]) == 5 and all(s["sha256"] for s in made.info["sources"])
+    names = [line[1:] for line in made.other.read_text().splitlines() if line.startswith(">")]
+    assert len(names) == len(set(names))
+    tRNAs = {parse_trna(n.split("|")[1]) for n in names if n.startswith("tRNA|")}
+    assert {"Gly-GCC", "Glu-CTC", "His-GTG"} <= {t.split(" ")[0] for t in tRNAs}
+    assert ensure_reference_set(code, tmp_path).info == made.info
+
+
+def test_same_sequences_without_a_release_name_are_recognised(tmp_path, offline):
+    made = build_reference_set("dre", tmp_path)
+    info = {k: v for k, v in made.info.items() if k != "release"}
+    (made.path / "reference.json").write_text(json.dumps(info))
+    assert not outdated(reference_sets.load_reference_set(made.path))
+    with open(made.other, "a") as out:
+        out.write(">tRNA|extra\nACGT\n")
+    old = reference_sets.load_reference_set(made.path)
+    assert outdated(old) and "miRBase" in old.label
+    assert not outdated(update_reference_set(made.path)) and "extra" not in made.other.read_text()
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["dre"]
+
+
+def test_own_other_rnas_are_kept(tmp_path, offline, world):
+    made = build_reference_set("dre", tmp_path / "sets", other=world[0]["other"])
+    assert made.info["release"] is None and not outdated(made) and made.info["sequences"]["tRNA"] == 2
+
+
+def test_nothing_is_left_when_a_set_fails(tmp_path, monkeypatch):
+    monkeypatch.setattr(reference_sets, "build_bowtie_index", lambda *_: {"status": "error", "error": "no space"})
+    with pytest.raises(RuntimeError, match="no space"):
         build_reference_set("dre", tmp_path)
     assert not list(tmp_path.iterdir())
+    monkeypatch.setattr(reference_sets, "release", lambda: {"release": "x", "species": {"dre": {"sha256": "0"}}})
+    with pytest.raises(ValueError, match="damaged"):
+        build_reference_set("dre", tmp_path)
+
+
+def test_make_a_release(tmp_path, monkeypatch):
+    """With small files in place of the databases"""
+    rrna = [a for s in supported_species().values() for a in s["rrna"]]
+    his = "GGCCGTGATCGTATAGTGGTTAGTACTCTGCGTTGTGGCCGCAGCAACCTCGGTTCGAATCCGAGTCACGGCA"
+
+    def answer(url, *_, **options):
+        if "eutils" in url:
+            return "".join(f">{a}\nACGU{'A' * i}\n" for i, a in enumerate(rrna) if a in options["id"]).encode()
+        if "gtrnadb" in url:
+            return "".join(f">URS{t}_{t} x tRNA-His (tRNA-His-GTG-1-1)\n{his}\n" for t in (9606, 10090, 7955)).encode()
+        return b">ENS1 x gene_biotype:snoRNA gene_symbol:S1\nGGGTTTT\n>ENS2 x gene_biotype:lncRNA gene_symbol:L\nGGGCCC\n"
+    monkeypatch.setattr(reference_release, "_download", answer)
+    made = reference_release.make_release("2030.1", tmp_path)
+    assert made["release"] == "2030.1" and made["versions"] == {"miRBase": "23.1", "Ensembl": "116", "RNAcentral": "28"}
+    counts = made["species"]["hsa"]["sequences"]
+    assert (counts["rRNA"], counts["tRNA"], counts["snoRNA"], "lncRNA" in counts) == (1, 1, 1, False)
+    first = (tmp_path / "other_rna/hsa.fa.gz").read_bytes()
+    import gzip
+    assert f"G{his}CCA" in gzip.decompress(first).decode()
+    reference_release.make_release("2030.1", tmp_path)
+    assert (tmp_path / "other_rna/hsa.fa.gz").read_bytes() == first
 
 
 @pytest.mark.parametrize("description, expected", [

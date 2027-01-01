@@ -9,7 +9,6 @@ import streamlit as st
 from config import config
 from modules import methods_log
 from srnatlas.core import demo
-from srnatlas.core.reference_sets import list_reference_sets
 
 ENOUGH_READS = 100
 BLUE = "#1E88E5"  # the colour of the app
@@ -62,12 +61,9 @@ def render_demo_loader() -> None:
         return
 
     st.success("Demo loaded: 4 samples")
-    sets = list_reference_sets(Path(config.paths.reference_dir) / "sets")
-    if not any(s.info['code'] == demo.SPECIES for s in sets):
-        st.warning("The demo needs the human reference set. Add it on the **Databases** page.")
     st.markdown("""
     1. **Trimming**: in *Settings*, click *Run Trimming*. The adapter is already selected.
-    2. **Alignment**: keep the human reference set and click *Start Alignment*
+    2. **Alignment**: keep the human reference and click *Start Alignment*
     3. **Counting**: generate the count matrix
     4. **DE Analysis**: run the analysis, then open *Demo vs paper*
     """)

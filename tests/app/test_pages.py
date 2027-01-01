@@ -12,7 +12,6 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 import modules  # noqa: F401  (puts src/ on the path)
-from modules.alignment_module import build_bowtie_index
 from modules.counting_module import annotate_count_matrix
 from modules.de_module import run_de_analysis
 from modules.reports_module import generate_de_section
@@ -46,10 +45,13 @@ def rc(seq):
 
 
 @pytest.fixture
-def library(tmp_path):
+def library(tmp_path, monkeypatch):
     """Two samples: 90 reads shared by two identical miRNAs, 50 unique, 30 antisense."""
     rng = random.Random(2)
     shared, unique = ("".join(rng.choice("ACGT") for _ in range(21)) for _ in range(2))
+    from config import config
+    from srnatlas.core.reference_sets import build_reference_set
+
     reference = tmp_path / "mature.fa.gz"
     with gzip.open(reference, "wt") as out:  # RNA alphabet, as distributed by miRBase
         for name, seq in {"famA": shared, "famB": shared, "uniq": unique}.items():
@@ -60,15 +62,13 @@ def library(tmp_path):
         path = tmp_path / f"{sample}_trimmed.fastq"
         path.write_text("".join(f"@r{i}\n{s}\n+\n{'I' * len(s)}\n" for i, s in enumerate(reads)))
         fastqs.append(str(path))
-    result = build_bowtie_index(reference, tmp_path / "index" / "mature")
-    assert result["status"] == "success", result
-    return result["index_prefix"], fastqs
+    monkeypatch.setattr(config.paths, "reference_dir", tmp_path / "references")
+    build_reference_set("toy", tmp_path / "references" / "sets", hairpin=reference, mature=reference)
+    return fastqs
 
 
-def alignment_page(index, fastqs):
-    app = page("alignment_module", "render_alignment_page", trim_output_files=fastqs)
-    run(next(r for r in app.radio if r.label == "Reference Source").set_value("Use existing index"))
-    return run(next(t for t in app.text_input if t.label == "Bowtie Index Prefix").set_value(index))
+def alignment_page(fastqs):
+    return page("alignment_module", "render_alignment_page", trim_output_files=fastqs)
 
 
 def align(app, tmp_path):
@@ -78,8 +78,8 @@ def align(app, tmp_path):
 
 @needs_tools
 def test_align_count_and_qc(tmp_path, library):
-    index, fastqs = library
-    app = align(alignment_page(index, fastqs), tmp_path)
+    fastqs = library
+    app = align(alignment_page(fastqs), tmp_path)
     bams = app.session_state["alignment_bam_files"]
     assert [Path(b).name for b in bams] == ["S1_trimmed_sorted.bam", "S2_trimmed_sorted.bam"]
 
@@ -106,25 +106,25 @@ def test_align_count_and_qc(tmp_path, library):
 def test_changed_settings_are_not_resumed(tmp_path, library):
     from config import config
 
-    index, fastqs = library
-    app = align(alignment_page(index, fastqs), tmp_path)
+    fastqs = library
+    app = align(alignment_page(fastqs), tmp_path)
     bam = Path(app.session_state["alignment_bam_files"][0])
     first = bam.stat().st_mtime_ns
     app = click(app, "Start Alignment")
     assert bam.stat().st_mtime_ns == first  # same settings: resumed
     try:
-        config.alignment.forward_only = False
+        config.alignment.mismatches = 0
         app = click(app, "Start Alignment")
     finally:
-        config.alignment.forward_only = True
+        config.alignment.mismatches = 1
     assert bam.stat().st_mtime_ns != first
-    assert app.session_state["alignment_results"]["S1_trimmed"]["stats"]["aligned_reads"] == 170
+    assert app.session_state["alignment_results"]["S1_trimmed"]["stats"]["aligned_reads"] == 140
 
 
 @needs_tools
 def test_uncountable_sample_stops_counting(tmp_path, library):
-    index, fastqs = library
-    app = align(alignment_page(index, fastqs), tmp_path)
+    fastqs = library
+    app = align(alignment_page(fastqs), tmp_path)
     bams = app.session_state["alignment_bam_files"]
     Path(bams[1]).write_bytes(b"broken")
     app = click(page("counting_module", "render_counting_page", alignment_bam_files=bams), "Generate Count Matrix")
@@ -371,8 +371,8 @@ def test_project_keeps_the_methods():
 
 @needs_tools
 def test_alignment_is_repeated_for_new_reads_and_recorded(tmp_path, library):
-    index, fastqs = library
-    app = align(alignment_page(index, fastqs), tmp_path)
+    fastqs = library
+    app = align(alignment_page(fastqs), tmp_path)
     bam = Path(app.session_state["alignment_bam_files"][0])
     first = bam.stat().st_mtime_ns
     assert app.session_state["methods_log"]["alignment"]["record"]["settings"]["commands"]
@@ -512,7 +512,7 @@ def test_batch_reads_only_allowed_folders(tmp_path, monkeypatch):
     (tmp_path / "reads").mkdir()
     (tmp_path / "reads" / "a.fastq").write_text("x")
     sets = [ReferenceSet(tmp_path, {"code": "toy", "name": "Toy", "mirna_source": "x"})]
-    monkeypatch.setattr("modules.batch_module.list_reference_sets", lambda folder: sets)
+    monkeypatch.setattr("modules.reference_choice.list_reference_sets", lambda folder: sets)
     monkeypatch.setattr(file_handlers, "_ALLOWED_BASE_DIRS", [tmp_path / "read"])
     app = page("batch_module", "render_batch_page")
     app = run(app.text_input(key="batch_folder").set_value(str(tmp_path / "reads")))
@@ -622,10 +622,48 @@ def test_trna_fragments_and_pirnas(tmp_path, monkeypatch):
     assert app.session_state["count_matrix"].shape == (6, 4) and app.session_state["de_results"] is None
     assert "de" not in app.session_state["methods_log"]
 
-    databases = page("database_module", "render_database_page")
-    assert not [b for b in databases.button if b.label in ("🔄 Update", "➕ Add piRNAs")]  # made from own files
-    (made.path / "reference.json").write_text(json.dumps({**made.info, "code": "hsa", "taxid": 9606, "format": 1}))
-    assert [b.label for b in page("database_module", "render_database_page").button][0] == "🔄 Update"
+
+@needs_tools
+def test_databases_page(tmp_path, monkeypatch):
+    """The included species need nothing. Older sets can be updated, and own sets deleted."""
+    from config import config
+    from srnatlas.core.reference_sets import build_reference_set, load_reference_set, outdated, release
+
+    def no_internet(*_, **__):
+        raise AssertionError("tried to use the internet")
+    monkeypatch.setattr("requests.get", no_internet)
+    monkeypatch.setattr(config.paths, "reference_dir", tmp_path)
+    app = page("database_module", "render_database_page")
+    overview = app.dataframe[0].value.set_index("RNA")
+    assert overview.loc["miRNA", ["Resource", "Human"]].tolist() == ["miRBase 23.1", 2789]
+    assert overview["Zebrafish"].sum() + 376 == sum(release()["species"]["dre"]["sequences"].values())
+    assert sum("Ready to use" in m.value for m in app.markdown) == 3
+    assert [b.label for b in app.button if b.label in ("🔄 Update", "➕ Add piRNAs")] == ["➕ Add piRNAs"] * 2
+    assert not (tmp_path / "sets").exists()
+
+    # Choosing a species on the Alignment page makes its set
+    app = page("alignment_module", "render_alignment_page", organism="Danio rerio")
+    assert app.session_state["reference_set"] == str(tmp_path / "sets" / "dre")
+    made = load_reference_set(tmp_path / "sets" / "dre")
+    assert app.selectbox(key="alignment_species").options[0] == f"Homo sapiens (sRNAtlas reference {release()['release']})"
+
+    made.other.write_text(">tRNA|old\n" + "ACGT" * 20 + "\n")
+    (made.path / "reference.json").write_text(json.dumps({**made.info, "release": None}))
+    assert any("earlier version" in i.value for i in page("alignment_module", "render_alignment_page", organism="Danio rerio").info)
+    click(page("database_module", "render_database_page"), "🔄 Update")
+    assert not outdated(load_reference_set(made.path))
+
+    mature = tmp_path / "own.fa"
+    mature.write_text(">x-miR-1\nACGTTGCATGCAAGCTTGACCA\n")
+    own = build_reference_set("toy", tmp_path / "sets", hairpin=mature, mature=mature)
+    app = page("database_module", "render_database_page")
+    assert any("toy" in e.label for e in app.expander)
+    click(app, "Yes, delete")
+    assert not own.path.exists() and made.path.exists()
+
+    app = run(app.radio(key="own_source").set_value("Species in miRBase"))
+    app = click(run(app.text_input(key="other_species_code").set_value("hsa")), "Get from miRBase")
+    assert "Choose another name" in app.error[0].value
 
 
 def new_mirna_result(cutoff=5.0):
