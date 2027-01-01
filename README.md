@@ -52,8 +52,9 @@ With Docker, run `docker compose up -d` in the sRNAtlas folder instead. See [Ins
 | Align | Alignment, Post-Align QC | Bowtie 1. Each read goes to its best match, miRNA or other RNA |
 | Count | Counting | miRNAs with their isomiRs, and reads per RNA type |
 | Compare groups | DE Analysis | pyDESeq2, with optional adjustment for batches |
-| Look closer | isomiR, Novel miRNA | isomiRs, arm switching and frequent unknown sequences |
+| Look closer | isomiR, Unaligned Reads | isomiRs, arm switching and frequent unknown sequences |
 | Find targets | Targets, GO/Pathway | TargetScan, seed sites or miRanda. GO and KEGG with g:Profiler |
+| Many samples | Batch | All steps from trimming to comparison in the background |
 | Report | Reports | HTML report with methods, settings, versions and references |
 
 ### Species
@@ -67,9 +68,8 @@ With Docker, run `docker compose up -d` in the sRNAtlas folder instead. See [Ins
 ### Limits
 
 - Quantification is for miRNAs. piRNAs and siRNAs can be counted with your own FASTA file.
-- Reads are aligned to known RNAs, not to the genome. The Novel miRNA page lists candidates without checking for a hairpin.
+- Reads are aligned to known RNAs, not to the genome. New miRNAs cannot be found.
 - Unique molecular identifiers (UMIs) are not used to remove duplicates.
-- The Batch page does not run jobs yet. Use the command line for many samples.
 - The app has no login. See [Use on a server](docs/INSTALLATION.md#use-on-a-server) before you share it on a network.
 
 ## Command line

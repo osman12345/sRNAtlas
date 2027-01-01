@@ -89,9 +89,9 @@ Compares groups of samples with pyDESeq2.
 
 Every group needs at least two samples, and three or more is better. The page has volcano and MA plots, PCA, sample correlation and a heatmap. For the demo, *Demo vs paper* compares your result with the publication.
 
-### Novel miRNA
+### Unaligned Reads
 
-Lists frequent sequences among the reads that did not align, ranked by read count. It does not check for a hairpin or a position in the genome. The sequences are candidates to study further, not evidence of new miRNAs.
+Lists frequent sequences among the reads that did not align, ranked by read count. Use it to see what is missing in the reference. A frequent sequence is not evidence of a new miRNA, because the page checks neither the genome nor the hairpin of a precursor.
 
 ### isomiR
 
@@ -120,8 +120,24 @@ The list of genes is sent to the g:Profiler website.
 
 ### Batch
 
-This page is not finished. It stores jobs but does not run them. To process many samples automatically, use the command line:
-[COMMAND_LINE.md](https://github.com/osman12345/sRNAtlas/blob/main/docs/COMMAND_LINE.md).
+Runs the whole analysis of many samples in one go: trimming, alignment, counting and differential expression.
+
+1. **Samples:** use the FASTQ files of the project, or type the path of a folder. Check the names and conditions in the table. You can also upload a sample table.
+2. **Reference and library:** choose the species and the library kit. The other settings have the same defaults as the pages.
+3. **Comparison:** choose the two groups to compare. Each needs at least two samples.
+4. Click **Start job** and open the *Jobs* tab.
+
+Jobs run in the background, one after the other. They go on when you close the browser. If one fails or is cut off, for example by a restart, click **Continue**: finished steps are not repeated.
+
+**Open results** shows a finished job on the other pages, where you can compare more groups, predict targets and make the report. It replaces the results that are open. **Download** gives the tables, settings and log as a ZIP file.
+
+Jobs are kept in the `jobs` folder of sRNAtlas until you delete them, with trimmed reads and alignments. Everyone who uses the same app sees the same jobs.
+
+The page can read folders inside the sRNAtlas folder, for example in `data`. To allow others, list them when you start the app:
+
+```bash
+SRNATLAS_DATA_DIRS=/data/sequencing:/mnt/archive streamlit run app/main.py
+```
 
 ### Reports
 
@@ -285,7 +301,7 @@ pip install cutadapt
 
 ### The computer runs out of memory or disk space
 
-Process fewer samples at a time. Trimmed files are written to the temporary folder of the system, which is in memory on some Linux systems. To use another folder, start the app like this:
+Use the *Batch* page: it keeps its files in the `jobs` folder. On the Trimming page, trimmed files are written to the temporary folder of the system, which is in memory on some Linux systems. To use another folder, start the app like this:
 
 ```bash
 TMPDIR=/path/to/large/folder streamlit run app/main.py

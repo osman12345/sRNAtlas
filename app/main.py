@@ -118,9 +118,6 @@ def init_session_state():
         'project_fastq_names': [],
         'project_fastq_dir': None,
 
-        # Batch processing
-        'batch_processor': None,
-
         # Annotated counts
         'annotated_counts': None,
         'sample_stats': None,
@@ -179,7 +176,7 @@ def render_sidebar():
                 "Post-Align QC",
                 "Counting",
                 "DE Analysis",
-                "Novel miRNA",
+                "Unaligned Reads",
                 "isomiR",
                 "Targets",
                 "GO/Pathway",
@@ -296,6 +293,7 @@ def render_home():
         - Import of published studies
         - Project save/load
         - HTML report with methods
+        - Batch jobs in the background
         - Result export
         """)
 
@@ -403,9 +401,9 @@ def main():
     elif "DE Analysis" in selected:
         from modules.de_module import render_de_page
         render_de_page()
-    elif "Novel miRNA" in selected:
-        from modules.novel_mirna_module import render_novel_mirna_page
-        render_novel_mirna_page()
+    elif "Unaligned Reads" in selected:
+        from modules.unaligned_module import render_unaligned_page
+        render_unaligned_page()
     elif "isomiR" in selected:
         from modules.isomir_module import render_isomir_page
         render_isomir_page()

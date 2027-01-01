@@ -143,6 +143,11 @@ def _trimming(s: Dict, v: Dict) -> Section:
         adapters += " was"
     text = (f"{adapters} removed with Cutadapt {v.get('cutadapt', '')} [[cutadapt]], allowing an error rate of "
             f"{s['error_rate']:g}.")
+    clip = {"5'": s.get("clip_5p", 0), "3'": s.get("clip_3p", 0)}
+    if any(clip.values()):
+        text += (" Then "
+                 + _list([f"{_count(n, 'base')} at the {end} end" for end, n in clip.items() if n])
+                 + " of each read were removed, because the library kit adds random bases next to the adapters.")
     ends = []
     if s["quality_cutoff"]:
         ends.append(f"bases with a quality below {s['quality_cutoff']} were trimmed from the 3' end")
@@ -161,6 +166,7 @@ def _trimming(s: Dict, v: Dict) -> Section:
         ("5' adapter", s.get("adapter_5") or "none"), ("Adapter error rate", f"{s['error_rate']:g}"),
         ("Quality cutoff, 3' end", str(s["quality_cutoff"]) if s["quality_cutoff"] else "off"),
         ("Minimum length", f"{s['min_length']} nt"), ("Maximum length", f"{s['max_length']} nt"),
+        *([("Random bases removed, 5' and 3' end", " and ".join(map(str, clip.values())))] if any(clip.values()) else []),
         ("Trim N bases", _yes(s["trim_n"])), ("Discard reads without adapter", _yes(s["discard_untrimmed"])),
     ], s.get("commands", []))
 
@@ -396,10 +402,10 @@ def _arms(s: Dict, v: Dict) -> Section:
 
 def _novel(s: Dict, v: Dict) -> Section:
     text = (f"Read sequences of {s['min_length']} to {s['max_length']} nt with at least {s['min_reads']} reads in "
-            f"{_count(s['files'], 'file')} together were listed as candidates and ranked by read count"
+            f"{_count(s['files'], 'file')} together were listed and ranked by read count"
             f"{', with half the score for sequences that do not start with U' if s['prefer_u'] else ''}. No precursor or "
-            "hairpin structure was checked, so these are candidate sequences, not evidence of new miRNAs.")
-    return Section("Candidate new miRNAs", text, [
+            "hairpin structure was checked, so these sequences are not evidence of new miRNAs.")
+    return Section("Frequent unaligned sequences", text, [
         ("Length", f"{s['min_length']} to {s['max_length']} nt"), ("Minimum reads", str(s["min_reads"])),
         ("Prefer a 5' U", _yes(s["prefer_u"]))])
 
@@ -426,7 +432,7 @@ def used_records(log: Dict[str, Dict]) -> Dict[str, Dict]:
 def _titles(steps: Sequence[str]) -> str:
     names = {"data": "the data", "qc": "read quality", "post_qc": "alignment quality", "de": "differential expression",
              "targets": "target prediction", "isomirs": "the isomiR overview", "arms": "arm switching",
-             "novel": "candidate new miRNAs"}
+             "novel": "the unaligned sequences"}
     return _list([names.get(s, s) for s in steps])
 
 

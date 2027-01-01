@@ -18,10 +18,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Counting page: miRNAs are counted from hairpin alignments, isomiRs included
 - Methods in the report, on the Reports page and in the project ZIP: every analysis that was run, with the settings used, commands, reference sources, software versions and literature references
 - Report: tables of read quality, trimming and alignment
+- Batch page: runs the whole analysis of many samples in the background, with progress, stop and continue. The results open in the other pages
+- `SRNATLAS_DATA_DIRS`: more folders from which the app may read
 
 ### Changed
 - README, guides and Help page rewritten. The Help page shows the guides in `docs/`
-- Batch page: a note says that jobs are not run yet
+- The Novel miRNA page is now called Unaligned Reads, because it cannot find new miRNAs. The genome upload and hairpin option, which had no effect, are gone
+- The app needs Snakemake. Run `pip install -r requirements.txt` after updating
 - The alignment, post-alignment QC, counting and DE pages use the `srnatlas` package
 - Counts differ from 1.4.0: fractional counting is the default and only sense-strand reads are counted
 - Up to 50 alignments per read are reported (was 10)
@@ -40,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Report: the methods text was fixed and listed steps that were not run; the boxes for summary, QC, alignment and methods had no effect; DE results always used an FDR of 0.05
 - Settings page: the methods text used the values on that page instead of the settings of the analysis
+- Files in a folder whose name starts like an allowed folder could be read
 - Provenance tab: nothing was ever recorded
 - Project page: the ZIP export failed unless every analysis had been run, and the sample table was missing in the export and in saved projects
 - Docker: saved projects and alignments were lost with the container, and the Help page had no documents

@@ -16,8 +16,8 @@ from . import steps
 from .config import ConfigError, load_config
 from .core.demo import write_demo_project
 from .core.reference_sets import build_reference_set, load_reference_set, supported_species
-
-SNAKEFILE = Path(__file__).parent / "workflow" / "Snakefile"
+from .jobs import worker_main
+from .workflow import workflow_command
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -60,18 +60,16 @@ def _parser() -> argparse.ArgumentParser:
     demo = commands.add_parser("demo", help="download the demo data (MCF-7 cells, hypoxia)")
     demo.add_argument("reference", type=Path, help="human reference set, made with 'srnatlas reference hsa'")
     demo.add_argument("--outdir", type=Path, default=Path("srnatlas_demo"))
+
+    worker = commands.add_parser("worker", help="run the waiting jobs of the app, then stop")
+    worker.add_argument("folder", type=Path, help="folder with the jobs, normally 'jobs'")
     return parser
 
 
 def _run(args: argparse.Namespace) -> int:
-    command = [
-        sys.executable, "-m", "snakemake", "--snakefile", str(SNAKEFILE),
-        "--cores", str(args.cores), "--rerun-incomplete",
-        "--config", f"config_file={args.config.resolve()}",
-    ]
     outdir = Path(load_config(args.config)["outdir"])
     outdir.mkdir(parents=True, exist_ok=True)
-    command += ["--directory", str(outdir)]
+    command = workflow_command(args.config, outdir, args.cores)
     if args.dry_run:
         command.append("--dry-run")
     return subprocess.run(command).returncode
@@ -83,6 +81,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     try:
         if args.command == "run":
             return _run(args)
+        if args.command == "worker":
+            worker_main(args.folder)
+            return 0
         if args.command == "reference":
             made = build_reference_set(
                 args.code, args.outdir, args.hairpin, args.mature, args.other, args.threads)

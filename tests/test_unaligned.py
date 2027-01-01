@@ -1,5 +1,5 @@
 """
-Unit tests for Novel miRNA Discovery Module
+Unit tests for the Unaligned Reads page
 """
 import pytest
 import tempfile
@@ -7,8 +7,8 @@ import gzip
 from pathlib import Path
 
 
-class TestNovelMiRNADiscovery:
-    """Test novel miRNA discovery functionality"""
+class TestUnalignedReads:
+    """Test how unaligned sequences are listed"""
 
     def test_sequence_counting_from_fastq(self, tmp_path):
         """Test reading and counting sequences from FASTQ"""
@@ -33,7 +33,7 @@ IIIIIIIIIIIIIIIIIIIIII
         fastq_file = tmp_path / "test.fastq"
         fastq_file.write_text(fastq_content)
 
-        # Count sequences (mimicking run_novel_discovery logic)
+        # Count sequences (mimicking frequent_sequences logic)
         seq_counts = {}
         min_len, max_len = 20, 24
 

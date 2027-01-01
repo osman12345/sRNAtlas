@@ -430,3 +430,101 @@ def test_project_export_and_save_with_counts_only(experiment):
     names = zipfile.ZipFile(io.BytesIO(app.session_state["zip"])).namelist()
     assert {"results/count_matrix.csv", "config/sample_metadata.csv", "project.srna"} <= set(names)
     assert app.session_state["sample_metadata"].equals(metadata)
+
+
+@needs_tools
+def test_batch_job_from_reads_to_results(tmp_path, monkeypatch):
+    """Start a job on the page, wait for it, and open its results on the other pages."""
+    import time
+
+    from config import config
+    from srnatlas import jobs
+    from srnatlas.core.reference_sets import build_reference_set
+
+    pytest.importorskip("snakemake")
+    rng = random.Random(6)
+    flank, adapter = "ACGTTGCAAGCTTGACCGTA", "TGGAATTCTCGGGTGCCAAGG"
+    mirnas = ["".join(rng.choice("ACGT") for _ in range(22)) for _ in range(20)]
+    (tmp_path / "hairpin.fa").write_text("".join(f">mir-{i}\n{flank}{m}{flank}\n" for i, m in enumerate(mirnas)))
+    (tmp_path / "mature.fa").write_text("".join(f">miR-{i}\n{m}\n" for i, m in enumerate(mirnas)))
+    monkeypatch.setattr(config.paths, "reference_dir", tmp_path / "references")
+    monkeypatch.setattr(config.paths, "jobs_dir", tmp_path / "jobs")
+    build_reference_set("toy", tmp_path / "references" / "sets", tmp_path / "hairpin.fa", tmp_path / "mature.fa")
+    files = []
+    for sample in ("ctrl_1", "ctrl_2", "drug_1", "drug_2"):
+        reads = [m for i, m in enumerate(mirnas) for _ in range(rng.randint(40, 60) * (1 if i or "ctrl" in sample else 4))]
+        files.append(tmp_path / f"{sample}.fastq")
+        files[-1].write_text("".join(f"@{sample}.{i}\n{r}{adapter}\n+\n{'I' * 43}\n" for i, r in enumerate(reads)))
+
+    app = page("batch_module", "render_batch_page", project_fastq_files=files, project_name="Toy")
+    values = {s.label: s.value for s in app.selectbox}
+    assert (values["Factor"], values["Reference group"], values["Compared with it"]) == ("condition", "ctrl", "drug")
+    app = click(app, "Start job")
+    assert any("**Toy** was added" in s.value for s in app.success)
+    end = time.time() + 90
+    while jobs.list_jobs(tmp_path / "jobs")[0].state in jobs.ACTIVE:
+        assert time.time() < end
+        time.sleep(0.2)
+    app = run(app)
+    assert any("✅ Finished" in m.value for m in app.markdown), jobs.list_jobs(tmp_path / "jobs")[0].log()
+    app = click(app, "Open results")
+    assert app.session_state["de_results"]["results"]["drug_vs_ctrl"]["padj"].idxmin() == "miR-0"
+    assert app.session_state["sample_metadata"].to_dict("list") == {
+        "sample": [f.stem for f in files], "condition": ["ctrl", "ctrl", "drug", "drug"]}
+
+    state = {k: app.session_state[k] for k in (
+        "methods_log", "de_results", "count_matrix", "isomir_counts", "rna_composition", "sample_metadata", "trim_stats",
+        "trim_output_files", "alignment_results", "alignment_bam_files", "alignment_reference_set")}
+    for module, function in (("trimming_module", "render_trimming_page"), ("alignment_module", "render_alignment_page"),
+                             ("counting_module", "render_counting_page"), ("de_module", "render_de_page"),
+                             ("unaligned_module", "render_unaligned_page"), ("reports_module", "render_reports_page")):
+        page(module, function, **state)
+    html = report_of(app)
+    assert "Bowtie" in html and "design ~ condition" in html and str(tmp_path) not in html
+
+    click(app, "Yes, delete")
+    assert not any(p.is_dir() for p in (tmp_path / "jobs").iterdir())
+
+
+def test_batch_sample_names_and_factors(tmp_path):
+    from modules.batch_module import formula_names, second_reads, stem
+
+    assert [stem(Path(f)) for f in ("a.b.FASTQ.gz", "x_trimmed.fq", "y.fastq")] == ["a.b", "x", "y"]
+    headers = {"s_R1_001.fastq.gz": "M1:5 1:N:0", "s_R2_001.fastq.gz": "M1:5 2:N:0", "t_1.fq": "t.1/1", "t_2.fq": "t.1/2",
+               "ctrl_1.fastq": "M1:7", "ctrl_2.fastq": "M1:8", "u_2.fq": "M1:9"}  # ctrl: replicates, not a pair
+    for name, header in headers.items():
+        with (gzip.open if name.endswith("gz") else open)(tmp_path / name, "wt") as out:
+            out.write(f"@{header}\nA\n+\nI\n")
+    assert [n for n, second in zip(headers, second_reads([tmp_path / n for n in headers])) if second] == [
+        "s_R2_001.fastq.gz", "t_2.fq"]
+    assert formula_names(["Tissue type", "Tissue.type", "1st", "C", "Sample"]) == {
+        "Tissue type": "Tissue_type", "Tissue.type": "Tissue_type_", "1st": "factor_1st", "C": "factor_C",
+        "Sample": "factor_Sample"}
+
+
+def test_batch_reads_only_allowed_folders(tmp_path, monkeypatch):
+    from config import config
+    from srnatlas.core.reference_sets import ReferenceSet
+    from utils import file_handlers
+
+    monkeypatch.setattr(config.paths, "jobs_dir", tmp_path / "jobs")
+    (tmp_path / "reads").mkdir()
+    (tmp_path / "reads" / "a.fastq").write_text("x")
+    sets = [ReferenceSet(tmp_path, {"code": "toy", "name": "Toy", "mirna_source": "x"})]
+    monkeypatch.setattr("modules.batch_module.list_reference_sets", lambda folder: sets)
+    monkeypatch.setattr(file_handlers, "_ALLOWED_BASE_DIRS", [tmp_path / "read"])
+    app = page("batch_module", "render_batch_page")
+    app = run(app.text_input(key="batch_folder").set_value(str(tmp_path / "reads")))
+    assert any("may not read it" in e.value for e in app.error)
+    monkeypatch.setattr(file_handlers, "_ALLOWED_BASE_DIRS", None)
+    monkeypatch.setenv("SRNATLAS_DATA_DIRS", str(tmp_path / "reads"))
+    app = run(app)
+    assert not app.error and any("Groups are not compared" in i.value for i in app.info)
+
+
+def test_unaligned_reads(tmp_path):
+    reads = tmp_path / "s_unaligned.fq"
+    reads.write_text("".join(f"@r{i}\n{s}\n+\n{'I' * 21}\n" for i, s in enumerate(["T" * 21] * 120 + ["A" * 21] * 150 + ["C" * 21] * 9)))
+    app = page("unaligned_module", "render_unaligned_page", alignment_results={"s": {"unaligned_file": str(reads)}})
+    app = click(app, "List Sequences")
+    assert [c["sequence"][0] for c in app.session_state["novel_results"]["candidates"]] == ["T", "A"]
