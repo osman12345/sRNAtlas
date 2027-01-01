@@ -25,6 +25,7 @@ rule all:
         "counts/counts.csv",
         "provenance.json",
         ["de/differential_expression.csv"] if settings.get("de") else [],
+        ["novel/summary.json"] if settings.get("novel") else [],
 
 
 rule trim:
@@ -115,6 +116,35 @@ rule de:
         settings=[settings.get("de"), settings["filtering"]],
     shell:
         "{SRNATLAS} de {CONFIG:q} --counts counts --outdir de"
+
+
+rule genome:
+    output:
+        "novel/genome.json",
+    params:
+        genome=(settings.get("novel") or {}).get("genome"),
+    threads: 8
+    shell:
+        "{SRNATLAS} novel-genome {CONFIG:q} --output {output:q} --threads {threads}"
+
+
+rule novel:
+    input:
+        bams=expand("alignment/{sample}_sorted.bam", sample=SAMPLES),
+        genome="novel/genome.json",
+    output:
+        "novel/summary.json",
+        "novel/candidates.csv",
+        "novel/candidate_counts.csv",
+        "novel/genome_check.csv",
+        "novel/score_cutoffs.csv",
+        "novel/hairpins.txt",
+    params:
+        settings=settings.get("novel"),
+        bams=lambda w, input: [f"{s}={b}" for s, b in zip(SAMPLES, input.bams)],
+    threads: 8
+    shell:
+        "{SRNATLAS} novel {CONFIG:q} --outdir novel --bams {params.bams:q} --threads {threads}"
 
 
 rule provenance:

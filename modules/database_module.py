@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from config import config
 from modules.alignment_module import build_bowtie_index
+from modules.new_mirna_module import render_genomes
 from srnatlas.core.reference_sets import (
     add_pirnas, build_reference_set, list_reference_sets, outdated, supported_species, update_reference_set,
 )
@@ -180,6 +181,8 @@ def render_reference_sets(bowtie_ok: bool):
                 [{'Source': s['name'], 'Address': s['address'], 'Retrieved': s['retrieved'],
                   'SHA-256': s['sha256']} for s in reference.info['sources']],
                 hide_index=True)
+
+    render_genomes()
 
     st.subheader("Add a species")
     for code, species in supported_species().items():

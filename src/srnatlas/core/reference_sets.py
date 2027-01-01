@@ -93,6 +93,11 @@ def supported_species() -> Dict[str, Dict]:
     return yaml.safe_load((DATA / "species.yaml").read_text())
 
 
+def related_matures(code: Optional[str]) -> List[Path]:
+    """Mature miRNAs of the other species in the package, which support miRDeep2 with conserved seeds."""
+    return [p for p in sorted((DATA / "mirbase").glob("*_mature.fa.gz")) if p.name != f"{code}_mature.fa.gz"]
+
+
 def load_reference_set(path: Path) -> ReferenceSet:
     path = Path(path)
     try:

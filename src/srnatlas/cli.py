@@ -15,6 +15,8 @@ from typing import List, Optional
 from . import steps
 from .config import ConfigError, load_config
 from .core.demo import write_demo_project
+from .core.genomes import prepare_genome
+from .core.new_mirnas import require_mirdeep
 from .core.reference_sets import add_pirnas, build_reference_set, load_reference_set, supported_species
 from .jobs import package_environment, worker_main
 from .workflow import workflow_command
@@ -38,10 +40,12 @@ def _parser() -> argparse.ArgumentParser:
         add("trim", "remove adapters", "sample", "output"),
         add("index", "build the alignment index", "prefix"),
         add("align", "align one sample", "sample", "fastq", "prefix", "outdir"),
+        add("novel-genome", "make the genome for the search for new miRNAs", "output"),
+        novel := add("novel", "look for new miRNAs", "outdir"),
     ):
         sub.add_argument("--threads", type=int, default=1)
-    add("count", "count all samples", "outdir").add_argument(
-        "--bams", nargs="+", required=True, metavar="SAMPLE=BAM")
+    for sub in (add("count", "count all samples", "outdir"), novel):
+        sub.add_argument("--bams", nargs="+", required=True, metavar="SAMPLE=BAM")
     add("de", "differential expression", "counts", "outdir")
     add("provenance", "record settings and versions", "output")
 
@@ -59,6 +63,15 @@ def _parser() -> argparse.ArgumentParser:
                            help="add piRNAs, from piRBase (human and mouse) or your own FASTA. Also works for a set that exists")
     reference.add_argument("--threads", type=int, default=4)
 
+    genome = commands.add_parser(
+        "genome", help="download and index a genome, to look for new miRNAs",
+        description=f"Make a genome, which is only needed to look for new miRNAs. Available: {known}. "
+                    "Takes an hour or more, and up to 12 GB of disk space while it is made.")
+    genome.add_argument("code", help="miRBase species code, or a name for your own genome")
+    genome.add_argument("--outdir", type=Path, default=Path("genomes"))
+    genome.add_argument("--fasta", type=Path, help="your own genome sequence")
+    genome.add_argument("--threads", type=int, default=4)
+
     demo = commands.add_parser("demo", help="download the demo data (MCF-7 cells, hypoxia)")
     demo.add_argument("reference", type=Path, help="human reference set, made with 'srnatlas reference hsa'")
     demo.add_argument("--outdir", type=Path, default=Path("srnatlas_demo"))
@@ -69,7 +82,10 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _run(args: argparse.Namespace) -> int:
-    outdir = Path(load_config(args.config)["outdir"])
+    config = load_config(args.config)
+    if config.get("novel"):
+        require_mirdeep()
+    outdir = Path(config["outdir"])
     outdir.mkdir(parents=True, exist_ok=True)
     command = workflow_command(args.config, outdir, args.cores)
     if args.dry_run:
@@ -97,6 +113,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(f"Use it in your configuration:\n\nreference:\n  set: {made.path.resolve()}"
                   + ("\n  pirna: true" if made.pirna else ""))
             return 0
+        if args.command == "genome":
+            made = prepare_genome(args.code, args.outdir, args.fasta, args.threads)
+            print(f"Use it in your configuration:\n\nnovel:\n  genome: {made.path.resolve()}")
+            return 0
         if args.command == "demo":
             load_reference_set(args.reference)
             print(f"Run it with:\n\nsrnatlas run {write_demo_project(args.outdir, args.reference)}")
@@ -108,9 +128,14 @@ def main(argv: Optional[List[str]] = None) -> int:
             steps.index(config, args.prefix, args.threads)
         elif args.command == "align":
             steps.align(config, args.sample, args.fastq, args.prefix, args.outdir, args.threads)
-        elif args.command == "count":
-            bams = dict(item.split("=", 1) for item in args.bams)
-            steps.count(config, {s: Path(b) for s, b in bams.items()}, args.outdir)
+        elif args.command in ("count", "novel"):
+            bams = {s: Path(b) for s, b in (item.split("=", 1) for item in args.bams)}
+            if args.command == "count":
+                steps.count(config, bams, args.outdir)
+            else:
+                steps.novel(config, bams, args.outdir, args.threads)
+        elif args.command == "novel-genome":
+            steps.genome(config, args.output, args.threads)
         elif args.command == "de":
             if not config.get("de"):
                 raise ConfigError("The config has no 'de' section")

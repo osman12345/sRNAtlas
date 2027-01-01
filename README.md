@@ -54,6 +54,7 @@ With Docker, run `docker compose up -d` in the sRNAtlas folder instead. See [Ins
 | Compare groups | DE Analysis | pyDESeq2, with optional adjustment for batches |
 | Look closer | isomiR, Unaligned Reads | isomiRs, arm switching and frequent unknown sequences |
 | Find targets | Targets, GO/Pathway | TargetScan, seed sites or miRanda. GO and KEGG with g:Profiler |
+| Find new miRNAs | New miRNAs, Batch | Genome alignment and miRDeep2, then a check of every candidate. Optional |
 | Many samples | Batch | All steps from trimming to comparison in the background |
 | Report | Reports | HTML report with methods, settings, versions and references |
 
@@ -67,7 +68,7 @@ With Docker, run `docker compose up -d` in the sRNAtlas folder instead. See [Ins
 
 ### Limits
 
-- Reads are aligned to known RNAs, not to the genome. New miRNAs and piRNAs cannot be found.
+- Counts come from reads aligned to known RNAs. The genome is only used to look for new miRNAs, which is optional and needs miRDeep2. New piRNAs cannot be found.
 - piRNAs are for ovary and testis of human and mouse. For other species, use your own piRNA file.
 - siRNAs can only be counted with your own FASTA file.
 - The app has no login. See [Use on a server](docs/INSTALLATION.md#use-on-a-server) before you share it on a network.

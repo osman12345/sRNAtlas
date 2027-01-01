@@ -38,6 +38,11 @@ SETTINGS = {
     "isomirs": {"files": 2, "min_reads": 10},
     "arms": {"pairs": 12, "test": "drug", "reference": "control", "factor": "condition"},
     "novel": {"min_length": 18, "max_length": 25, "min_reads": 10, "files": 2, "prefer_u": True},
+    "new_mirnas": {
+        "samples": 4, "reads_used": 3_000_000, "score_cutoff": 4.0, "signal_to_noise": 10, "min_reads": 10, "hairpins": 120, "passed": 3, "strong": 1,
+        "known_checked": 300, "known_passed": 200, "genome": {
+            "name": "Homo sapiens", "assembly": "GRCh38, Ensembl 116", "address": "https://ftp.ensembl.org/genome.fa.gz",
+            "retrieved": "2027-01-01", "sha256": "abc"}},
 }
 
 

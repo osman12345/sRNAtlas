@@ -177,6 +177,7 @@ def render_sidebar():
                 "Counting",
                 "DE Analysis",
                 "Unaligned Reads",
+                "New miRNAs",
                 "isomiR",
                 "Targets",
                 "GO/Pathway",
@@ -188,7 +189,7 @@ def render_sidebar():
             icons=[
                 "house", "folder", "bar-chart", "scissors",
                 "database", "link", "clipboard-check", "graph-up", "search",
-                "stars", "layers", "bullseye", "diagram-3", "lightning",
+                "question-diamond", "stars", "layers", "bullseye", "diagram-3", "lightning",
                 "file-text", "gear", "question-circle"
             ],
             default_index=0,
@@ -404,6 +405,9 @@ def main():
     elif "Unaligned Reads" in selected:
         from modules.unaligned_module import render_unaligned_page
         render_unaligned_page()
+    elif "New miRNAs" in selected:
+        from modules.new_mirna_module import render_new_mirna_page
+        render_new_mirna_page()
     elif "isomiR" in selected:
         from modules.isomir_module import render_isomir_page
         render_isomir_page()

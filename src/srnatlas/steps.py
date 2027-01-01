@@ -18,8 +18,11 @@ from .core.differential import run_pydeseq2_analysis
 from .core.isomirs import (
     ISOMIR_KEYS, analyze_arm_switching, differential_isomir_usage, isomir_matrix, mirna_matrix,
 )
+from .core.genomes import load_genome, prepare_genome
+from .core.new_mirnas import find_new_mirnas, mirdeep_folder, mirdeep_version, require_mirdeep
 from .core.pirnas import pirna_check, pirna_matrix
 from .core.post_align_qc import analyze_bam_basic
+from .core.reference_sets import related_matures
 from .core.trna_fragments import fragment_matrix, group_matrix
 from .core.trimming import run_cutadapt
 
@@ -126,12 +129,30 @@ def differential(config: Dict, counts_dir: Path, outdir: Path) -> None:
         analyze_arm_switching(counts, *groups).to_csv(outdir / "arm_switching.csv", index=False)
 
 
+def genome(config: Dict, output: Path, threads: int) -> None:
+    """Make the genome when it is missing. It stays outside of the results, for other runs."""
+    require_mirdeep()  # say so before a download of an hour
+    folder = Path(config["novel"]["genome"])
+    made = prepare_genome(folder.name, folder.parent, threads=threads, progress=lambda text: print(text, flush=True))
+    _write_json(made.info, output)
+
+
+def novel(config: Dict, bams: Dict[str, Path], outdir: Path, threads: int) -> None:
+    reference = config["reference"]
+    summary = find_new_mirnas(
+        bams, load_genome(Path(config["novel"]["genome"])), Path(reference["hairpin"]), Path(reference["mature"]), outdir,
+        related=related_matures((config.get("reference_info") or {}).get("code")), threads=threads,
+        min_reads=config["novel"]["min_reads"], progress=lambda text: print(text, flush=True))
+    _write_json(summary, outdir / "summary.json")
+
+
 def provenance(config: Dict, output: Path) -> None:
     """Record the settings and versions behind the results."""
     def tool(*command: str) -> str:
         done = subprocess.run(command, capture_output=True, text=True, errors="replace", check=True)
         return done.stdout.splitlines()[0].split()[-1]
 
+    mirdeep = mirdeep_folder() if config.get("novel") else None
     _write_json({
         "config": config,
         "versions": {
@@ -140,5 +161,6 @@ def provenance(config: Dict, output: Path) -> None:
             **{p: version(p) for p in ("pydeseq2", "pysam", "pandas", "numpy", "scipy", "cutadapt")},
             "bowtie": tool("bowtie", "--version"),
             "samtools": tool("samtools", "--version"),
+            **({"mirdeep2": mirdeep_version(mirdeep)} if mirdeep else {}),
         },
     }, output)

@@ -7,6 +7,7 @@ import pandas as pd
 import yaml
 
 from .core import umis
+from .core.genomes import can_be_downloaded, load_genome
 from .core.reference_sets import load_reference_set
 
 DEFAULTS: Dict[str, Dict[str, Any]] = {
@@ -52,7 +53,7 @@ def load_config(path: Path) -> Dict[str, Any]:
     if not path.is_file():
         raise ConfigError(f"Config file not found: {path}")
     config = yaml.safe_load(path.read_text()) or {}
-    known = {"samples", "outdir", "reference", "de", *DEFAULTS}
+    known = {"samples", "outdir", "reference", "de", "novel", *DEFAULTS}
     unknown = set(config) - known
     if unknown:
         raise ConfigError(f"Unknown setting(s): {', '.join(sorted(unknown))}")
@@ -99,6 +100,23 @@ def load_config(path: Path) -> Dict[str, Any]:
         reference[key] = str((path.parent / reference[key]).resolve())
         if not Path(reference[key]).is_file():
             raise ConfigError(f"Reference not found: {reference[key]}")
+
+    novel = config.get("novel")
+    if novel:
+        if set(novel) - {"genome", "min_reads"} or not novel.get("genome"):
+            raise ConfigError("'novel' needs genome; min_reads is optional")
+        if "hairpin" not in reference:
+            raise ConfigError("New miRNAs can only be found with a miRNA reference, not with a single FASTA")
+        genome = (path.parent / str(novel["genome"])).resolve()
+        # A genome that is missing is made by the first run that needs it
+        if genome.exists() or not can_be_downloaded(genome.name):
+            try:
+                load_genome(genome)
+            except ValueError as error:
+                raise ConfigError(f"{error}. Make one with: srnatlas genome hsa --outdir {genome.parent}") from error
+        if not isinstance(novel.setdefault("min_reads", 10), int) or novel["min_reads"] < 1:
+            raise ConfigError("novel.min_reads must be a whole number of 1 or more")
+        novel["genome"] = str(genome)
 
     config["samples"] = str((path.parent / config["samples"]).resolve())
     config["outdir"] = str((path.parent / config["outdir"]).resolve())

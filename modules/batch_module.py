@@ -19,6 +19,7 @@ from modules import methods_log, small_rna_module
 from modules.alignment_module import pirna_option, species_index
 from modules.de_module import index_by_sample
 from modules.demo_module import demo_reads_loaded
+from modules.new_mirna_module import new_mirna_option
 from modules.trimming_module import ADAPTER_PRESETS, show_umi_warnings, umi_settings
 from srnatlas import jobs
 from srnatlas.core import demo, umis
@@ -306,6 +307,7 @@ def render_new_job():
     chosen = st.selectbox("Species", list(sets), index=species_index(sets), format_func=lambda p: sets[p].label,
                           key="batch_species")
     pirnas = pirna_option(sets[chosen], "batch_pirna")
+    novel = new_mirna_option(sets[chosen], "batch_novel")
     settings, kit = choose_settings()
 
     st.subheader("3. Comparison")
@@ -329,6 +331,8 @@ def render_new_job():
     settings = {'reference': {'set': str(Path(chosen).resolve()), **({'pirna': True} if pirnas else {})}, **settings}
     if comparison:
         settings['de'] = comparison
+    if novel:
+        settings['novel'] = novel
     try:
         with st.spinner("Adding the job..."):
             # Files of the project may be temporary, or removed with "Clear Project Files"
@@ -361,7 +365,7 @@ def results_zip(folder: str, finished: str) -> bytes:
     folder = Path(folder)
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as archive:
-        for pattern in ('results/counts/*.csv', 'results/de/*.csv', 'results/alignment/*_qc.json', 'results/trimmed/*.json',
+        for pattern in ('results/counts/*.csv', 'results/de/*.csv', 'results/novel/*.*', 'results/alignment/*_qc.json', 'results/trimmed/*.json',
                         'results/provenance.json', 'samples.csv', 'config.yaml', 'run.log'):
             for file in sorted(folder.glob(pattern)):
                 archive.write(file, file.relative_to(folder))
@@ -391,6 +395,7 @@ def open_results(job: jobs.Job) -> None:
     state.alignment_reference_set = job.info['reference_set']
     state.count_matrix, state.isomir_counts, state.rna_composition = results.counts, results.isomirs, results.rna_types
     small_rna_module.keep_counts(results.counts, results.trna_fragments, results.pirnas, results.pirna_check)
+    state.new_mirnas = results.novel
     if results.de is not None:
         state.de_results = {'status': 'success', 'results': {results.comparison: results.de}, 'failed_contrasts': {},
                             'normalized_counts': results.normalized, 'alpha': 0.05}
@@ -453,7 +458,8 @@ def show_job(job: jobs.Job) -> None:
                     else:
                         st.rerun(scope="fragment")
         if st.session_state.get('batch_opened') == job.id and job.state == jobs.COMPLETED:
-            st.success("The results are open. See **Counting**, **DE Analysis**, **Targets** and **Reports**. "
+            st.success("The results are open. See **Counting**, **DE Analysis**, **Targets** and **Reports**"
+                       f"{', and **New miRNAs**' if st.session_state.get('new_mirnas') else ''}. "
                        "Save them as a project on the **Project** page.")
             if st.session_state.get('trim_stats') is not None:
                 show_umi_warnings(st.session_state.trim_stats)

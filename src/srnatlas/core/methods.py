@@ -17,6 +17,9 @@ from html import escape
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
+from .new_mirnas import (
+    MIN_LENGTH as MIN_READ_LENGTH, MIN_LOOP, MIN_ON_ARMS, MIN_PAIRED, MIN_SAME_START, OVERHANG, STRONG,
+)
 from .pirnas import CHECKED_LENGTHS, FRAGMENT_OVERLAP, LIKELY, MIN_FIRST_U, PIRNA_LENGTHS
 from .trna_fragments import MIN_LENGTH
 from .umis import POSITIONS
@@ -33,6 +36,10 @@ REFERENCES = {
     "pirbase": "Wang J, et al. piRBase: integrating piRNA annotation in all aspects. Nucleic Acids Res. 2022;50(D1):D265-D272. doi:10.1093/nar/gkab1012",
     "mintmap": "Loher P, Telonis AG, Rigoutsos I. MINTmap: fast and exhaustive profiling of nuclear and mitochondrial tRNA fragments from short RNA-seq data. Sci Rep. 2017;7:41184. doi:10.1038/srep41184",
     "tosar": "Tosar JP, Rovira C, Cayota A. Non-coding RNA fragments account for the majority of annotated piRNAs expressed in somatic non-gonadal tissues. Commun Biol. 2018;1:2. doi:10.1038/s42003-017-0001-7",
+    "mirdeep2": "Friedländer MR, Mackowiak SD, Li N, Chen W, Rajewsky N. miRDeep2 accurately identifies known and hundreds of novel microRNA genes in seven animal clades. Nucleic Acids Res. 2012;40(1):37-52. doi:10.1093/nar/gkr688",
+    "kozomara": "Kozomara A, Griffiths-Jones S. miRBase: annotating high confidence microRNAs using deep sequencing data. Nucleic Acids Res. 2014;42(D1):D68-D73. doi:10.1093/nar/gkt1181",
+    "fromm": "Fromm B, et al. The limits of human microRNA annotation have been met. RNA. 2022;28(6):781-785. doi:10.1261/rna.079098.122",
+    "hackenberg": "Hackenberg M, Kalogeropoulos P, Peterson KJ, Friedländer MR, Fromm B. Knowing is not enough; we must apply: the case for rigorous microRNA annotation standards. Nucleic Acids Res. 2025;53(19):gkaf1049. doi:10.1093/nar/gkaf1049",
     "ensembl": "Martin FJ, et al. Ensembl 2023. Nucleic Acids Res. 2023;51(D1):D933-D941. doi:10.1093/nar/gkac958",
     "deseq2": "Love MI, Huber W, Anders S. Moderated estimation of fold change and dispersion for RNA-seq data with DESeq2. Genome Biol. 2014;15:550. doi:10.1186/s13059-014-0550-8",
     "pydeseq2": "Muzellec B, Teleńczuk M, Cabeli V, Andreux M. PyDESeq2: a python package for bulk RNA-seq differential expression analysis. Bioinformatics. 2023;39(9):btad547. doi:10.1093/bioinformatics/btad547",
@@ -467,12 +474,38 @@ def _novel(s: Dict, v: Dict) -> Section:
         ("Prefer a 5' U", _yes(s["prefer_u"]))])
 
 
+def _new_mirnas(s: Dict, v: Dict) -> Section:
+    genome = s["genome"]
+    source = f"{genome['assembly']}" + (" [[ensembl]]" if "ensembl" in genome["address"] else "")
+    cutoff = (f"The score cutoff was {s['score_cutoff']:g}, the lowest from which the estimated signal-to-noise ratio was at "
+              f"least {s['signal_to_noise']}." if s["score_cutoff"] is not None else
+              f"No score cutoff reached an estimated signal-to-noise ratio of {s['signal_to_noise']}, so no candidate was accepted.")
+    text = (
+        f"New miRNAs were searched in {_count(s['samples'], 'sample')} together with miRDeep2 [[mirdeep2]], using "
+        f"{s['reads_used']:,} reads of at least {MIN_READ_LENGTH} nt without a match to another known RNA. Reads were aligned to the "
+        f"genome {source} with the default settings of miRDeep2. {cutoff} A candidate was accepted only if it also met the "
+        f"criteria for miRNA annotation [[kozomara]] [[fromm]]: at least {s['min_reads']} reads of the mature sequence; reads from both "
+        f"arms; 3' ends {OVERHANG[0]} to {OVERHANG[1]} nt longer than the other arm; at least {MIN_SAME_START}% of the mature reads "
+        f"with the same start; at least {MIN_ON_ARMS}% of the reads on the hairpin in one of the two arms; at least {MIN_PAIRED}% of the "
+        f"mature sequence paired and a loop of at least {MIN_LOOP} nt; and no match to a known miRNA hairpin, rRNA or tRNA. Of "
+        f"{_count(s['hairpins'], 'hairpin')} that miRDeep2 reported as new, {s['passed']} met all criteria. The evidence was called strong for {s['strong']} of them, with at least "
+        f"{STRONG['same_start_percent']}% of the mature reads with the same start, {STRONG['star_reads']} reads from the other arm and "
+        f"{STRONG['base_pairs']} base pairs between the arms [[hackenberg]]. For comparison, "
+        f"{s['known_passed']} of {s['known_checked']} known miRNAs with enough reads met the same criteria, except for the score.")
+    return Section("New miRNAs", text, [
+        ("Genome", f"{genome['name']}, {genome['assembly']}"), ("Genome source", genome["address"]),
+        ("Genome retrieved", genome["retrieved"]), ("Genome SHA-256", genome["sha256"]),
+        ("Score cutoff", "none reached" if s["score_cutoff"] is None else f"{s['score_cutoff']:g}"),
+        ("Minimum mature reads", str(s["min_reads"]))])
+
+
 # Upstream steps, then the analyses that start from them
 MAIN = ("data", "trimming", "alignment", "counting", "filtering", "de")
 WRITERS: Dict[str, Callable[[Dict, Dict], Section]] = {
     "data": _data, "qc": _qc, "trimming": _trimming, "alignment": _alignment, "post_qc": _post_qc,
     "counting": _counting, "filtering": _filtering, "de": _de, "targets": _targets, "enrichment": _enrichment,
     "isomirs": _isomirs, "arms": _arms, "novel": _novel,
+    "new_mirnas": _new_mirnas,
 }
 
 
@@ -489,7 +522,7 @@ def used_records(log: Dict[str, Dict]) -> Dict[str, Dict]:
 def _titles(steps: Sequence[str]) -> str:
     names = {"data": "the data", "qc": "read quality", "post_qc": "alignment quality", "de": "differential expression",
              "targets": "target prediction", "isomirs": "the isomiR overview", "arms": "arm switching",
-             "novel": "the unaligned sequences"}
+             "novel": "the unaligned sequences", "new_mirnas": "new miRNAs"}
     return _list([names.get(s, s) for s in steps])
 
 

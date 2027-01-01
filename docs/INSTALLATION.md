@@ -17,6 +17,7 @@ Open http://localhost:8501 in your browser. The next time, only `conda activate 
 
 - **Mac with Apple silicon:** if Bowtie or SAMtools is not found, put `CONDA_SUBDIR=osx-64` in front of the `conda create` command.
 - **Windows:** install [WSL2](https://learn.microsoft.com/windows/wsl/install), open Ubuntu and follow the steps above.
+- **miRDeep2** (optional, to look for new miRNAs): see [below](#mirdeep2)
 - **miRanda** (optional, for the Targets page): `conda install -c bioconda miranda`
 
 ## Ubuntu and Debian without Conda
@@ -52,6 +53,22 @@ srnatlas --help
 
 Bowtie and SAMtools must be installed too. See [COMMAND_LINE.md](COMMAND_LINE.md).
 
+## miRDeep2
+
+Only needed to look for new miRNAs. Install it in an environment of its own, because it needs other versions of some programs:
+
+```bash
+conda create -n mirdeep2 -c conda-forge -c bioconda mirdeep2
+```
+
+Start sRNAtlas again. It finds miRDeep2 by itself when it runs in a Conda environment too. Otherwise, tell it where the new environment is, for example:
+
+```bash
+export SRNATLAS_MIRDEEP2=~/miniforge3/envs/mirdeep2
+```
+
+The Docker image does not contain miRDeep2.
+
 ## Check the installation
 
 ```bash
@@ -66,6 +83,7 @@ Then click *Load demo* on the Home page and follow the [Quick Start](QUICK_START
 
 - **Disk:** allow several times the size of your FASTQ files. Trimmed reads and alignments are stored too.
 - **Temporary files:** trimmed reads go to the temporary folder of the system. If that is small or in memory, start the app with `TMPDIR=/path/to/large/folder`.
+- **New miRNAs** (optional): the human genome with its index takes about 6 GB of disk space, and up to 12 GB while it is made. Making it takes 30 to 60 minutes after the download. Allow 8 GB of memory.
 - **Processor:** trimming and alignment use several cores. Set the number on the Trimming, Alignment and Batch pages.
 
 ## Use on a server

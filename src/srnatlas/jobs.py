@@ -45,6 +45,8 @@ GRACE = 10  # seconds a job gets to stop by itself
 STEPS = {
     "trim": "Trimming", "index": "Preparing the miRNA reference", "index_other": "Preparing the other RNAs",
     "align": "Aligning", "count": "Counting", "de": "Comparing the groups", "provenance": "Recording the settings",
+    "index_pirna": "Preparing the piRNAs", "genome": "Preparing the genome (only the first time, an hour or more)",
+    "novel": "Looking for new miRNAs",
 }
 
 

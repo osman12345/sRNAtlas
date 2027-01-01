@@ -27,6 +27,19 @@ srnatlas reference hsa --outdir references    # also: mmu (mouse), dre (zebrafis
 - An existing set is otherwise never changed. Keep one set for a whole project: names and
   sequences differ between miRBase releases.
 
+## Genome
+
+Only needed to look for new miRNAs:
+
+```bash
+srnatlas genome hsa --outdir genomes              # also: mmu, dre
+srnatlas genome rno --fasta rat_genome.fa.gz      # your own genome, for any other animal
+```
+
+The genomes of human (GRCh38), mouse (GRCm39) and zebrafish (GRCz11) come from Ensembl 116.
+This can take an hour or more. A download that was cut off goes on where it stopped.
+Install [miRDeep2](INSTALLATION.md#mirdeep2) too.
+
 ## Demo
 
 ```bash
@@ -76,6 +89,10 @@ filtering:                  # optional; applied before differential expression
   min_cpm: 1.0
   min_samples: 2
 
+novel:                      # optional; look for new miRNAs. Needs miRDeep2
+  genome: genomes/hsa       # made with `srnatlas genome`; hsa, mmu and dre also by the first run
+  min_reads: 10             # of the mature sequence, in all samples together
+
 de:                         # optional; needs at least 2 samples per group
   condition: treatment
   reference: control
@@ -107,6 +124,11 @@ command again continues an interrupted run and repeats only what changed.
 | `counts/pirnas.csv` | Reads per annotated piRNA (with piRNAs) |
 | `counts/pirna_check.csv` | Whether each sample shows signs of real piRNAs (with piRNAs) |
 | `counts/rna_types.csv` | Reads per RNA type; each column adds up to all trimmed reads |
+| `novel/candidates.csv` | Candidates for new miRNAs with the results of all checks (with `novel`) |
+| `novel/candidate_counts.csv` | Their reads per sample |
+| `novel/hairpins.txt` | The reads on every hairpin |
+| `novel/genome_check.csv` | How many of the unexplained reads are in the genome |
+| `novel/score_cutoffs.csv`, `summary.json` | Signal-to-noise ratio of every miRDeep2 score, and the cutoff used |
 | `de/differential_expression.csv` | DESeq2 results, test against reference |
 | `de/normalized_counts.csv` | DESeq2-normalised counts |
 | `de/isomir_usage.csv` | Change in each isomiR's share of its miRNA |
@@ -143,7 +165,7 @@ duplicate rate and a warning when the UMIs are too short or look wrong.
 
 ## Not included yet
 
-Genome alignment, novel miRNA annotation, target prediction and enrichment.
+Target prediction and enrichment.
 
 ## Jobs of the app
 

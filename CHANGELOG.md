@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - tRNA fragments: counts per sequence and per tRNA and type (halves and tRFs, with the rules of MINTmap)
 - piRNAs for human and mouse: optional, matched last, with a check whether the samples show signs of real piRNAs. `srnatlas reference hsa --pirna`
 - Counting page: choose miRNAs, tRNA fragments or piRNAs for the differential expression
+- New miRNAs: optional search with the genome and miRDeep2 in batch jobs and in the workflow. Every candidate is checked against the annotation criteria of miRBase and MirGeneDB. `srnatlas genome`
 - `SRNATLAS_DATA_DIRS`: more folders from which the app may read
 
 ### Changed
