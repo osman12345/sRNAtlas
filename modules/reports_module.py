@@ -205,6 +205,7 @@ def generate_qc_section(qc_results: Optional[dict], trim_stats: Optional[pd.Data
     } for name, r in ((qc_results or {}).get('analysis') or {}).items() if r.get('status') == 'success']
     trimming = [] if trim_stats is None else [{
         'File': r['sample'], 'Reads': f"{r['total_reads']:,.0f}", 'With adapter (%)': f"{r['adapter_rate']:.1f}",
+        **({'PCR duplicates (%)': f"{r['duplicate_rate']:.1f}"} if r.get('duplicate_rate') is not None else {}),
         'Kept': f"{r['reads_written']:,.0f}", 'Kept (%)': f"{r['pass_rate']:.1f}",
     } for r in trim_stats.to_dict('records') if r['status'] == 'success']
     if not quality and not trimming:

@@ -39,9 +39,21 @@ Removes adapters with Cutadapt and keeps reads of a chosen length.
 
 1. Choose the sequencing platform and the library kit. If your kit is not listed, choose *Custom* and enter the 3' adapter.
 2. Check the lengths and the quality cutoff.
-3. Click **Run Trimming**. The *Results* tab shows how many reads had the adapter and how many were kept.
+3. If your kit has UMIs, you can switch on *Use UMIs to remove PCR duplicates*. See *UMIs* below.
+4. Click **Run Trimming**. The *Results* tab shows how many reads had the adapter and how many were kept.
 
 Trimmed files are temporary. Download them from the *Results* tab if you want to keep them.
+
+#### UMIs
+
+Unique molecular identifiers are random bases that some kits add to every RNA molecule before PCR. Reads with the same UMI and the same sequence are copies of one molecule, and only one is kept. The option is off by default, and also available on the *Batch* page.
+
+- **QIAseq miRNA:** choose the kit. The UMI of 12 nt after the 3' adapter is then filled in. The reads must include the whole UMI, so they need at least 53 nt for a 22 nt miRNA.
+- **Other kits:** choose the position and length from the manual of the kit.
+- **Short UMIs:** with 8 nt or fewer, there are not enough different UMIs for frequent miRNAs, which are then counted too low. The app warns you when this happens.
+- **No UMIs:** do not remove duplicates. Identical reads are normal for miRNAs.
+
+UMIs must be identical to count as the same. Sequencing errors in UMIs therefore add a few extra molecules. This affects all miRNAs about equally, so it has little effect on comparisons between samples.
 
 ### Databases
 
@@ -157,6 +169,7 @@ Presets and default values, which can be exported and imported. At present, the 
 | Trimming | Read length kept | 18 to 35 nt |
 | Trimming | Quality cutoff | 20 |
 | Trimming | Adapter error rate | 0.1 |
+| Trimming | Remove PCR duplicates with UMIs | off |
 | Alignment | Mismatches (`-v`) | 1 |
 | Alignment | Alignments per read (`-k`) | 50 |
 | Alignment | Best alignments only (`--best --strata`) | on |

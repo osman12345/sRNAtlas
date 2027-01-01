@@ -251,7 +251,7 @@ def create_job(root: Path, name: str, samples: pd.DataFrame, settings: Dict[str,
     return Job(final)
 
 
-def _environment() -> Dict[str, str]:
+def package_environment() -> Dict[str, str]:
     """Lets ``python -m srnatlas`` find this copy of the package, installed or not."""
     source = str(Path(__file__).resolve().parents[1])
     return {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, (source, os.environ.get("PYTHONPATH"))))}
@@ -264,7 +264,7 @@ def start_worker(root: Path) -> bool:
         return False
     with open(root / "worker.log", "a") as log:
         subprocess.Popen(
-            [sys.executable, "-m", "srnatlas", "worker", str(root.resolve())], env=_environment(),
+            [sys.executable, "-m", "srnatlas", "worker", str(root.resolve())], env=package_environment(),
             stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
     return True
 
@@ -329,7 +329,7 @@ def _run_job(job: Job) -> None:
                 command = [*workflow_command(job.config, job.results, job.info["cores"]), "--nolock"]
                 with open(job.path / "run.log", "w") as log:
                     process = subprocess.Popen(
-                        command, env=_environment(), stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                        command, env=package_environment(), stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                         start_new_session=True, pass_fds=[lock.fileno()])
             except (OSError, ValueError) as error:
                 finish(FAILED, str(error))

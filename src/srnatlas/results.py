@@ -9,6 +9,7 @@ import pandas as pd
 
 from .core.isomirs import ISOMIR_KEYS, count_isomirs
 from .core.methods import logged_commands
+from .core.umis import AFTER_ADAPTER, BEFORE_ADAPTER, totals
 
 # How far a read may end from the annotated miRNA
 ISOMIR_LIMITS = {name: inspect.signature(count_isomirs).parameters[name].default for name in ("max_5p", "max_3p")}
@@ -85,7 +86,8 @@ def methods_log(results: Results, kit: str = "", data: Optional[Dict] = None) ->
             "kit": kit, "adapter_3": trimming["adapter"], "adapter_5": None, "error_rate": 0.1,
             "quality_cutoff": trimming["quality"], "min_length": trimming["min_length"],
             "max_length": trimming["max_length"], "clip_5p": trimming["clip_5p"], "clip_3p": trimming["clip_3p"],
-            "trim_n": True, "discard_untrimmed": bool(clip), "files": len(results.trimming),
+            "trim_n": True, "discard_untrimmed": bool(clip) or trimming.get("umi") in (AFTER_ADAPTER, BEFORE_ADAPTER),
+            **totals(results.trimming, trimming.get("umi"), trimming.get("umi_length")), "files": len(results.trimming),
             "reads_in": int(results.trimming["total_reads"].sum()),
             "reads_out": int(results.trimming["reads_written"].sum()),
             "commands": results.trimming["command"].iloc[0].split("\n"),

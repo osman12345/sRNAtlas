@@ -47,7 +47,7 @@ With Docker, run `docker compose up -d` in the sRNAtlas folder instead. See [Ins
 |---|---|---|
 | Get reads | Project | Upload FASTQ files, or import a study from GEO, SRA, ENA, DDBJ or ArrayExpress by its accession |
 | Check quality | Quality Control | Read length, quality, adapters and outlier samples |
-| Trim | Trimming | Cutadapt, with adapters of common library kits |
+| Trim | Trimming | Cutadapt, with adapters of common library kits. Optional removal of PCR duplicates with UMIs |
 | Add a reference | Databases | Ready-made sets for human, mouse and zebrafish. Other miRBase species or your own files |
 | Align | Alignment, Post-Align QC | Bowtie 1. Each read goes to its best match, miRNA or other RNA |
 | Count | Counting | miRNAs with their isomiRs, and reads per RNA type |
@@ -69,7 +69,6 @@ With Docker, run `docker compose up -d` in the sRNAtlas folder instead. See [Ins
 
 - Quantification is for miRNAs. piRNAs and siRNAs can be counted with your own FASTA file.
 - Reads are aligned to known RNAs, not to the genome. New miRNAs cannot be found.
-- Unique molecular identifiers (UMIs) are not used to remove duplicates.
 - The app has no login. See [Use on a server](docs/INSTALLATION.md#use-on-a-server) before you share it on a network.
 
 ## Command line

@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Methods in the report, on the Reports page and in the project ZIP: every analysis that was run, with the settings used, commands, reference sources, software versions and literature references
 - Report: tables of read quality, trimming and alignment
 - Batch page: runs the whole analysis of many samples in the background, with progress, stop and continue. The results open in the other pages
+- UMIs: optional removal of PCR duplicates on the Trimming and Batch pages and in the workflow, with settings for QIAseq miRNA. Warns when the UMIs are too short or the settings look wrong
 - `SRNATLAS_DATA_DIRS`: more folders from which the app may read
 
 ### Changed

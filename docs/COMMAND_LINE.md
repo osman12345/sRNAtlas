@@ -57,6 +57,8 @@ trimming:                   # optional; defaults shown
   quality: 20
   clip_5p: 0                # NEXTFLEX v3: 4
   clip_3p: 0                # NEXTFLEX v3: 4
+  umi: null                 # after_adapter (QIAseq miRNA), start or before_adapter
+  umi_length: 12
 
 alignment:                  # optional
   mismatches: 1
@@ -100,6 +102,13 @@ command again continues an interrupted run and repeats only what changed.
 | `alignment/*_qc.json`, `trimmed/*.json` | Quality metrics per sample |
 | `provenance.json` | Settings and software versions |
 
+## PCR duplicates
+
+Without UMIs, identical reads are never removed: they are normal for miRNAs. With
+`umi`, one read is kept of those with the same UMI and the same sequence, after
+trimming and before alignment. Both must be identical. `trimmed/*.json` has the
+duplicate rate and a warning when the UMIs are too short or look wrong.
+
 ## How reads are counted
 
 - Reads are aligned to the forward strand only.
@@ -116,8 +125,7 @@ command again continues an interrupted run and repeats only what changed.
 
 ## Not included yet
 
-UMI deduplication, genome alignment, novel miRNA
-annotation, target prediction and enrichment.
+Genome alignment, novel miRNA annotation, target prediction and enrichment.
 
 ## Jobs of the app
 

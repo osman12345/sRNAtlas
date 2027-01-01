@@ -6,12 +6,13 @@ from typing import Any, Dict
 import pandas as pd
 import yaml
 
+from .core import umis
 from .core.reference_sets import load_reference_set
 
 DEFAULTS: Dict[str, Dict[str, Any]] = {
     "trimming": {
         "adapter": "TGGAATTCTCGGGTGCCAAGG", "min_length": 18, "max_length": 35,
-        "quality": 20, "clip_5p": 0, "clip_3p": 0,
+        "quality": 20, "clip_5p": 0, "clip_3p": 0, "umi": None, "umi_length": 12,
     },
     "alignment": {"mismatches": 1, "max_alignments": 50},
     "filtering": {"min_cpm": 1.0, "min_samples": 2},
@@ -65,6 +66,11 @@ def load_config(path: Path) -> Dict[str, Any]:
         if unknown:
             raise ConfigError(f"Unknown setting(s) in {section}: {', '.join(sorted(unknown))}")
         config[section] = {**defaults, **given}
+
+    trimming = config["trimming"]
+    problem = umis.check(trimming["umi"], trimming["umi_length"], clip_3p=trimming["clip_3p"])
+    if problem:
+        raise ConfigError(problem)
 
     reference = config["reference"]
     if set(reference) == {"set"}:
