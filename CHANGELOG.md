@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - piRNAs for human and mouse: optional, matched last, with a check whether the samples show signs of real piRNAs. `srnatlas reference hsa --pirna`
 - Counting page: choose miRNAs, tRNA fragments or piRNAs for the differential expression
 - New miRNAs: optional search with the genome and miRDeep2 in batch jobs and in the workflow. Every candidate is checked against the annotation criteria of miRBase and MirGeneDB. `srnatlas genome`
+- Databases page: **Get genome** downloads and indexes a genome in the background, with progress and stop
 - `SRNATLAS_DATA_DIRS`: more folders from which the app may read
 
 ### Changed
@@ -50,6 +51,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - RNAcentral download: its species and RNA type filters had no effect, so it returned unrelated sequences
 
 ### Fixed
+- A genome that was stopped while it was prepared left several GB of files behind
 - Report: the methods text was fixed and listed steps that were not run; the boxes for summary, QC, alignment and methods had no effect; DE results always used an FDR of 0.05
 - Settings page: the methods text used the values on that page instead of the settings of the analysis
 - Files in a folder whose name starts like an allowed folder could be read

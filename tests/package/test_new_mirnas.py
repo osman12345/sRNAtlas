@@ -3,21 +3,25 @@
 import gzip
 import hashlib
 import json
+import os
 import random
 import shutil
+import signal
+import time
 
 import pandas as pd
 import pytest
 import yaml
 from Bio import SeqIO
 
+from srnatlas import genome_jobs
 from srnatlas.cli import main
 from srnatlas.config import ConfigError, load_config
 from srnatlas.core import genomes, new_mirnas
 from srnatlas.core.genomes import list_genomes, load_genome, prepare_genome
 from srnatlas.core.methods import methods_markdown, write_methods
 from srnatlas.core.new_mirnas import CHECKS, evaluate, measure, read_hairpins, read_results, sample_prefixes, score_cutoff
-from srnatlas.core.reference_sets import DATA, build_reference_set
+from srnatlas.core.reference_sets import DATA, build_reference_set, only_one
 from srnatlas.results import load_results, methods_log
 from tests.package.test_known_answers import ADAPTER, rna, write_fasta, write_fastq
 
@@ -208,6 +212,68 @@ def test_download_goes_on_after_an_interruption(tmp_path, monkeypatch):
     monkeypatch.setattr(genomes.shutil, "disk_usage", lambda p: type("Usage", (), {"free": 1000})())
     with pytest.raises(ValueError, match="free disk space"):
         prepare_genome("hsa", tmp_path)
+
+
+def wait_for(condition):
+    end = time.time() + 30
+    while not condition():
+        assert time.time() < end, "waited too long"
+        time.sleep(0.05)
+
+
+@needs_bowtie
+def test_genome_in_the_background(tmp_path):
+    root, fasta = tmp_path / "genomes", tmp_path / "g.fa"
+
+    def state():
+        return genome_jobs.genome_state("toy", root)
+
+    assert state().state == genome_jobs.MISSING
+    fasta.write_text("no fasta")
+    assert genome_jobs.start_genome("toy", root, 1, fasta)
+    wait_for(lambda: state().state != genome_jobs.RUNNING)
+    assert state() == (genome_jobs.FAILED, "The genome is not a FASTA file", 0, 0)
+
+    fasta.write_text(f">1\n{rna(random.Random(1), 3000)}\n")
+    assert genome_jobs.start_genome("toy", root, 1, fasta)
+    assert state().state in (genome_jobs.RUNNING, genome_jobs.READY)
+    wait_for(lambda: state().state == genome_jobs.READY)
+    assert load_genome(root / "toy").info["bases"] == 3000
+    for file in (root / "toy").iterdir():
+        file.unlink()
+    (root / "toy").rmdir()
+    wait_for(lambda: state().state == genome_jobs.MISSING)  # deleted, not interrupted
+
+
+@needs_bowtie
+def test_stop_a_genome(tmp_path):
+    """The program waits for a pipe that nobody writes to"""
+    root = tmp_path / "genomes"
+    os.mkfifo(tmp_path / "pipe")
+    unfinished = lambda: [p for p in root.iterdir() if p.name.startswith(".new-")]  # noqa: E731
+
+    assert genome_jobs.start_genome("toy", root, 1, tmp_path / "pipe")
+    assert not genome_jobs.start_genome("toy", root, 1, tmp_path / "pipe")  # only one
+    wait_for(unfinished)
+    (root / ".toy-download").write_text("half")
+    (root / ".new-toy-more-abcdefgh").mkdir()  # of another genome
+    genome_jobs.stop_genome("toy", root)
+    assert genome_jobs.genome_state("toy", root).state == genome_jobs.MISSING
+    assert [p.name for p in unfinished()] == [".new-toy-more-abcdefgh"] and (root / ".toy-download").exists()
+    genome_jobs.stop_genome("toy", root)  # nothing to stop
+
+    # Killed from outside, for example by a restart
+    assert genome_jobs.start_genome("toy", root, 1, tmp_path / "pipe")
+    wait_for(lambda: len(unfinished()) == 2)
+    os.killpg(int((root / ".toy.run").read_text()), signal.SIGKILL)
+    wait_for(lambda: genome_jobs.genome_state("toy", root).state == genome_jobs.INTERRUPTED)
+    (tmp_path / "g.fa").write_text(f">1\n{rna(random.Random(1), 3000)}\n")
+    prepare_genome("toy", root, tmp_path / "g.fa")
+    assert len(unfinished()) == 1
+
+    with only_one(root / ".other.lock"):  # a batch job makes it
+        assert genome_jobs.genome_state("other", root).state == genome_jobs.BY_A_JOB
+        assert not genome_jobs.start_genome("other", root)
 
 
 # The whole analysis

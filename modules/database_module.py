@@ -8,7 +8,7 @@ from pathlib import Path
 import streamlit as st
 
 from config import config
-from modules.new_mirna_module import genomes, render_genome
+from modules.new_mirna_module import genomes, render_genome, render_genome_card, render_genome_help
 from modules.reference_choice import ready_sets, sets_folder
 from srnatlas.core.alignment import check_bowtie_installed
 from srnatlas.core.reference_sets import (
@@ -46,6 +46,7 @@ def render_database_page():
     for column, code in zip(st.columns(len(species)), species):
         with column.container(border=True):
             render_species(code, species[code], ready.get(code), bowtie_ok)
+    render_genome_help()
     render_sources()
 
     st.divider()
@@ -93,12 +94,7 @@ def render_species(code: str, species: dict, reference: ReferenceSet, bowtie_ok:
     else:
         st.markdown("**piRNAs:** no suitable collection")
 
-    genome = genomes().get(code)
-    if genome:
-        render_genome(genome)
-    else:
-        st.markdown("**Genome:** not downloaded")
-        st.caption("Only needed to look for new miRNAs. The first batch job that does this gets it.")
+    render_genome_card(code, bowtie_ok)
 
 
 def render_sources() -> None:

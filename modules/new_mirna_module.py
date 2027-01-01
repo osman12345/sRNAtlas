@@ -1,6 +1,7 @@
 """
 New miRNAs: the option for batch jobs, the genomes, and the results
 """
+import os
 import shutil
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -9,9 +10,10 @@ import pandas as pd
 import streamlit as st
 
 from config import config
+from srnatlas import genome_jobs
 from srnatlas.core.genomes import Genome, can_be_downloaded, list_genomes
 from srnatlas.core.new_mirnas import CHECKS, INSTALL, MIN_ON_ARMS, SIGNAL_TO_NOISE, STRONG, VARIABLE, mirdeep_folder
-from srnatlas.core.reference_sets import ReferenceSet
+from srnatlas.core.reference_sets import ReferenceSet, supported_species
 
 NAMES = {
     'passed': "Passed", 'strong': "Strong evidence", 'score': "miRDeep2 score", 'mature_sequence': "Mature sequence", 'star_sequence': "Star sequence",
@@ -59,8 +61,12 @@ def new_mirna_option(reference: ReferenceSet, key: str) -> Optional[Dict]:
             install_hint()
         return None
     if chosen and not ready:
-        st.info("The first time, the job downloads the genome (up to 900 MB) and makes its index. This can take an "
-                "hour, and needs up to 12 GB of free disk space and 8 GB of memory. Later jobs use the same genome.")
+        if genome_jobs.genome_state(code, genomes_folder()).state in (genome_jobs.RUNNING, genome_jobs.BY_A_JOB):
+            st.info("The genome is being prepared. The job waits until it is ready.")
+        else:
+            st.info("The first time, the job downloads the genome (up to 900 MB) and makes its index. This can take an "
+                    "hour, and needs up to 12 GB of free disk space and 8 GB of memory. Later jobs use the same genome. "
+                    "To do this before, click **Get genome** on the **Databases** page.")
     return {'genome': str((genomes_folder() / code).resolve())} if chosen else None
 
 
@@ -75,6 +81,67 @@ def render_genome(genome: Genome) -> None:
         if st.button("Yes, delete", key=f"delete_genome_{genome.info['code']}", type="primary"):
             shutil.rmtree(genome.path)
             st.rerun()
+
+
+LOOK_AGAIN = 3  # seconds
+
+
+def render_genome_card(code: str, allowed: bool) -> None:
+    """State of the genome of a supported species, with a button to get it"""
+    genome = genomes().get(code)
+    if genome:
+        render_genome(genome)
+        return
+    active = (genome_jobs.RUNNING, genome_jobs.BY_A_JOB)
+    was_active = genome_jobs.genome_state(code, genomes_folder()).state in active
+
+    @st.fragment(run_every=LOOK_AGAIN if was_active else None)
+    def show():
+        now = genome_jobs.genome_state(code, genomes_folder())
+        if was_active and now.state not in active:
+            st.rerun()  # stop looking
+        if now.state == genome_jobs.BY_A_JOB:
+            st.markdown("**Genome:** ⏳ being prepared by a batch job")
+        elif now.state == genome_jobs.RUNNING:
+            st.markdown("**Genome:** ⏳ being prepared. You can leave this page.")
+            if now.percent:
+                st.progress(now.percent / 100, text=now.message)
+            else:
+                st.caption(f"{now.message}." + (f" Busy for {now.minutes} min." if now.minutes else ""))
+            if st.button("⏹️ Stop", key=f"stop_genome_{code}", help="What was downloaded is kept"):
+                with st.spinner("Stopping..."):
+                    genome_jobs.stop_genome(code, genomes_folder())
+                st.rerun()
+        else:
+            render_get_genome(code, now, allowed)
+
+    show()
+
+
+def render_get_genome(code: str, now: genome_jobs.GenomeState, allowed: bool) -> None:
+    st.markdown("**Genome:** not downloaded")
+    if now.state == genome_jobs.FAILED:
+        st.error(f"The last attempt failed. {now.message}")
+    elif now.state == genome_jobs.INTERRUPTED:
+        st.warning("The last attempt was interrupted. Click the button to go on.")
+    others = [s['common_name'] for other, s in supported_species().items()
+              if other != code and genome_jobs.genome_state(other, genomes_folder()).state == genome_jobs.RUNNING]
+    if st.button("⬇️ Get genome", key=f"get_genome_{code}", disabled=not allowed or bool(others),
+                 help=f"Wait until the {others[0]} genome is ready" if others else
+                 f"Downloads {supported_species()[code]['genome_mb']} MB from Ensembl, then makes the index"):
+        # The other half of the cores stays free for the app
+        genome_jobs.start_genome(code, genomes_folder(), threads=max(1, (os.cpu_count() or 2) // 2))
+        st.rerun()
+
+
+def render_genome_help() -> None:
+    """What the genomes are for, once for all species"""
+    st.caption("**Genome:** only needed to look for new miRNAs, on the **Batch** page. All other analyses work without it. "
+               "It is downloaded from Ensembl and then indexed, which takes up to an hour, up to 12 GB of free disk space and "
+               "8 GB of memory. You need to do this once.")
+    if mirdeep_folder() is None:
+        with st.expander("To look for new miRNAs, you also need miRDeep2, which was not found"):
+            install_hint()
 
 
 # Results page

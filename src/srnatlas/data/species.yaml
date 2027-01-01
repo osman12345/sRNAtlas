@@ -11,6 +11,7 @@ hsa:
   assembly: GRCh38, Ensembl 116
   genome: https://ftp.ensembl.org/pub/release-116/fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.primary_assembly.fa.gz
   genome_sha256: d8c3af0094a7bba6125763bad779ec18a81483c739c6ed122094bdf86c187b92
+  genome_mb: 882
   rrna: [NR_046235.3]                 # 45S precursor: 18S, 5.8S and 28S
   pirna: true                         # in piRBase, through RNAcentral
 mmu:
@@ -21,6 +22,7 @@ mmu:
   assembly: GRCm39, Ensembl 116
   genome: https://ftp.ensembl.org/pub/release-116/fasta/mus_musculus/dna/Mus_musculus.GRCm39.dna.primary_assembly.fa.gz
   genome_sha256: c661d19cfdbbee7ffbafa9bffb44581c6306480b9fef7b70e1d9c173782d370f
+  genome_mb: 806
   rrna: [NR_046233.2]                 # 45S precursor
   pirna: true                         # in piRBase, through RNAcentral
 dre:
@@ -31,5 +33,6 @@ dre:
   assembly: GRCz11, Ensembl 116
   genome: https://ftp.ensembl.org/pub/release-116/fasta/danio_rerio/dna/Danio_rerio.GRCz11.dna.primary_assembly.fa.gz
   genome_sha256: 12898fc1e12af49918738a5fb4b2c55d9e8aaf53b2cd2074c63f43ec17b1fbad
+  genome_mb: 410
   rrna: [XR_015496695.1, XR_015496696.1, XR_015484629.1, XR_015484669.2]  # two forms each of 18S and 28S
   # RNAcentral has only 66 piRBase sequences of zebrafish, which do not look like piRNAs

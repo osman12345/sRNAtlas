@@ -70,7 +70,7 @@ The **sRNAtlas reference** comes with the app. Human, mouse and zebrafish are re
 | piRNA (optional) | piRBase, through RNAcentral 28 |
 
 - **piRNAs** (human and mouse): click **Add piRNAs**. Add them only if you study ovary or testis.
-- **Genome:** only needed to look for new miRNAs. The first batch job that does this downloads it. See *New miRNAs*.
+- **Genome:** only needed to look for new miRNAs. All other analyses work without it. Click **Get genome** on the card of your species. The genome is downloaded from Ensembl (410 to 882 MB) and indexed in the background, which can take an hour. You can leave the page or close the browser. If you click **Stop**, the download so far is kept. See *New miRNAs*.
 - **Updates:** if *Update available* is shown, your copy is from an earlier version of sRNAtlas. Click **Update**, then align your samples again.
 - **Your own references:** under *Add a reference*, upload hairpins and mature miRNAs, for example from MirGeneDB. Add other RNAs and piRNAs if you have them.
 - **Another species of miRBase:** under *Add a reference*, enter its code, for example `rno` for rat. This reference holds miRNAs only, so fragments of tRNA or rRNA may be counted as miRNAs.
@@ -156,7 +156,7 @@ Lists frequent sequences among the reads that did not align, ranked by read coun
 Shows candidates for miRNAs that are not in miRBase. The search is optional. It takes long, so it runs as a batch job:
 
 1. Install [miRDeep2](https://github.com/osman12345/sRNAtlas/blob/main/docs/INSTALLATION.md#mirdeep2).
-2. On the *Batch* page, switch on **Also look for new miRNAs** and start the job. The first job for a species also downloads the genome and makes its index, which can take an hour. The search itself takes about 15 minutes for 3 million reads.
+2. On the *Batch* page, switch on **Also look for new miRNAs** and start the job. If you don't have the genome yet, the first job also downloads it and makes its index, which can take an hour. You can do this before with **Get genome** on the *Databases* page. The search itself takes about 15 minutes for 3 million reads.
 3. When the job has finished, click **Open results** and go to *New miRNAs*.
 
 [miRDeep2](https://doi.org/10.1093/nar/gkr688) finds hairpins in the genome that carry reads. Reads of tRNAs, rRNAs and other known RNAs are left out before. miRDeep2 reports many hairpins that are not miRNAs, so its authors [recommend further checks](https://doi.org/10.1261/rna.079098.122). A candidate passes only if it meets all of them:
