@@ -18,6 +18,7 @@ SETTINGS = {
     "qc": {"files": 2, "reads": 100_000, "contamination_reads": 50_000},
     "trimming": {"kit": "Illumina TruSeq", "adapter_3": "TGGAATTC", "adapter_5": None, "error_rate": 0.1,
                  "quality_cutoff": 20, "min_length": 18, "max_length": 35, "trim_n": True, "discard_untrimmed": True,
+                 "umi": "after_adapter", "umi_length": 12, "umi_reads": 900, "umi_molecules": 800,
                  "files": 2, "reads_in": 1000, "reads_out": 800, "commands": ["cutadapt -a TGGAATTC a.fastq.gz"]},
     "alignment": {"reference_set": SET, "reference": "", "mismatches": 1, "max_alignments": 50, "suppress_multi": 0,
                   "report_all": False, "best_mode": True, "strata": True, "forward_only": True, "samples": 2,
@@ -58,7 +59,7 @@ def test_every_step_is_described():
     text = methods_markdown(methods)
     assert not re.search(r"\[\[|\]\]|None|  +\S", text.split("## Settings")[0])
     for part in ("TGGAATTC", "Cutadapt 5.0", "release 116", "miRBase 23.1", "~ batch + condition", "below 0.01",
-                 "SRR2+SRR3", "80.0%", "1 mismatch.", "g:SCS", "e113", "cutadapt -a TGGAATTC a.fastq.gz"):
+                 "SRR2+SRR3", "80.0%", "(UMIs) of 12 nt after the 3' adapter", "removed 11.1% of", "1 mismatch.", "g:SCS", "e113", "cutadapt -a TGGAATTC a.fastq.gz"):
         assert part in text, part
     assert not methods.notes
 

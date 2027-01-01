@@ -16,7 +16,7 @@ from . import steps
 from .config import ConfigError, load_config
 from .core.demo import write_demo_project
 from .core.reference_sets import build_reference_set, load_reference_set, supported_species
-from .jobs import worker_main
+from .jobs import package_environment, worker_main
 from .workflow import workflow_command
 
 
@@ -72,7 +72,7 @@ def _run(args: argparse.Namespace) -> int:
     command = workflow_command(args.config, outdir, args.cores)
     if args.dry_run:
         command.append("--dry-run")
-    return subprocess.run(command).returncode
+    return subprocess.run(command, env=package_environment()).returncode
 
 
 def main(argv: Optional[List[str]] = None) -> int:

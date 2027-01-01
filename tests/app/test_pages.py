@@ -1,6 +1,7 @@
 """Drives the Streamlit pages with simulated data whose correct result is known."""
 
 import gzip
+import json
 import random
 import shutil
 from pathlib import Path
@@ -528,3 +529,27 @@ def test_unaligned_reads(tmp_path):
     app = page("unaligned_module", "render_unaligned_page", alignment_results={"s": {"unaligned_file": str(reads)}})
     app = click(app, "List Sequences")
     assert [c["sequence"][0] for c in app.session_state["novel_results"]["candidates"]] == ["T", "A"]
+
+
+def test_trimming_page_with_umis(tmp_path):
+    if not shutil.which("cutadapt"):
+        pytest.skip("needs cutadapt")
+    rng = random.Random(8)
+    umis = ["".join(rng.choice("ACGT") for _ in range(12)) for _ in range(30)]
+    reads = [f"TAGCTTATCAGACTGATGTTGAAACTGTAGGCACCATCAAT{u}AGATCGG" for u in umis for _ in range(4)]
+    fastq = tmp_path / "s1.fastq"
+    fastq.write_text("".join(f"@r{i}\n{r}\n+\n{'I' * len(r)}\n" for i, r in enumerate(reads)))
+    app = page("trimming_module", "render_trimming_page", project_fastq_files=[fastq], project_fastq_names=["s1.fastq"],
+               trim_input_files=[fastq], trim_use_project_files=True)
+    app = run(next(s for s in app.selectbox if s.label == "Adapter Preset").set_value("QIAseq miRNA"))
+    assert not app.checkbox(key="trim_umi_use").value  # only when the user asks for it
+    app = run(app.checkbox(key="trim_umi_use").check())
+    app = click(app, "Run Trimming")
+    stats = app.session_state["trim_stats"].iloc[0]
+    assert (stats["reads_written"], stats["duplicate_rate"]) == (30, 75)
+    chart = next(c.proto.spec for c in app.get("plotly_chart") if "Read Retention" in c.proto.spec)
+    assert [bar["name"] for bar in json.loads(chart)["data"]] == ["Passed", "PCR Duplicates", "Too Short"]
+    assert "UMIs) of 12 nt after the 3' adapter" in report_of(app).replace("&#x27;", "'")
+    with_report = page("reports_module", "render_reports_page", trim_stats=app.session_state["trim_stats"],
+                       methods_log=app.session_state["methods_log"])
+    click(with_report, "Generate Report")

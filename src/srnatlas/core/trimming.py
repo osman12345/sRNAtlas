@@ -11,9 +11,14 @@ from pathlib import Path
 from typing import List, Dict, Optional, Tuple, Callable
 import pandas as pd
 
+from . import umis
 from .methods import short_command
 
 logger = logging.getLogger(__name__)
+
+
+NO_UMI = ("No read is left. Check the adapter and the position and length of the UMI. A UMI after the adapter is only in "
+          "reads that are long enough: at least 53 nt for a 22 nt miRNA with QIAseq.")
 
 
 def check_cutadapt_installed() -> Tuple[bool, str]:
@@ -112,7 +117,9 @@ def run_cutadapt(
     cores: int = 4,
     error_rate: float = 0.1,
     clip_5p: int = 0,
-    clip_3p: int = 0
+    clip_3p: int = 0,
+    umi: Optional[str] = None,
+    umi_length: int = 12
 ) -> Dict:
     """
     Execute cutadapt on a single FASTQ file.
@@ -135,6 +142,10 @@ def run_cutadapt(
         clip_3p: Random bases to remove from the 3' end of the insert, after the
             adapter is gone (default: 0). NEXTFLEX v3 needs 4 and 4. Reads without
             an adapter are discarded, because their insert end is unknown.
+        umi: Where the UMI is, one of srnatlas.core.umis.POSITIONS, or None (default).
+            With UMIs, reads_written is the number of molecules: PCR copies are
+            removed last, after all other steps.
+        umi_length: Length of the UMI (default: 12)
 
     Returns:
         Dict with keys:
@@ -168,17 +179,27 @@ def run_cutadapt(
     if clip and adapter_5:
         return {'status': 'error', 'error': 'Clipping cannot be combined with a 5\' adapter'}
 
+    problem = umis.check(umi, umi_length, adapter_5, clip_3p)
+    if problem:
+        return {'status': 'error', 'error': problem}
+    umi_inside = umi == umis.BEFORE_ADAPTER
+
     # cutadapt clips and quality-trims before adapter removal, so both are a second pass.
-    second_pass = bool(clip or quality_cutoff)
+    second_pass = bool(clip or quality_cutoff or umi_inside)
     output_file = Path(output_file)
-    adapter_trimmed = output_file.with_name(f'first_{output_file.name}') if second_pass else output_file
+    trimmed = output_file.with_name(f'trimmed_{output_file.name}') if umi else output_file
+    adapter_trimmed = output_file.with_name(f'first_{output_file.name}') if second_pass else trimmed
 
     # Build cutadapt command. Length limits apply to the clipped insert.
+    extra = clip + (umi_length if umi_inside else 0)
+    adapter = adapter_3
+    if umi == umis.AFTER_ADAPTER:  # the whole adapter and UMI must be in the read
+        adapter += f"{'N' * umi_length};min_overlap={len(adapter_3) + umi_length};noindels"
     cmd = [
         'cutadapt',
-        '-a', adapter_3,  # 3' adapter
-        '-m', str(min_length + clip),  # Minimum length
-        '-M', str(max_length + clip),  # Maximum length
+        '-a', adapter,  # 3' adapter
+        '-m', str(min_length + extra),  # Minimum length
+        '-M', str(max_length + extra),  # Maximum length
         '-e', str(error_rate),  # Error rate
         '-j', str(cores),  # Cores
         '-o', str(adapter_trimmed),  # Output
@@ -188,10 +209,15 @@ def run_cutadapt(
     if adapter_5:
         cmd.extend(['-g', adapter_5])  # 5' adapter
 
-    if trim_n:
+    if umi == umis.AFTER_ADAPTER:
+        cmd += ['--rename', '{id}_{match_sequence}']
+    elif umi == umis.START:
+        cmd += ['-u', str(umi_length), '--rename', '{id}_{cut_prefix}']
+
+    if trim_n and not umi_inside:  # would move the UMI
         cmd.append('--trim-n')
 
-    if discard_untrimmed or clip:
+    if discard_untrimmed or clip or umi in (umis.AFTER_ADAPTER, umis.BEFORE_ADAPTER):
         cmd.append('--discard-untrimmed')
 
     # Add input file
@@ -228,7 +254,7 @@ def run_cutadapt(
 
         second_output = None
         if second_pass:
-            clip_cmd = ['cutadapt', '-j', str(cores), '-m', str(min_length), '-o', str(output_file)]
+            clip_cmd = ['cutadapt', '-j', str(cores), '-m', str(min_length), '-o', str(trimmed)]
             if quality_cutoff:
                 clip_cmd += ['-q', str(quality_cutoff)]
             if trim_n:
@@ -237,6 +263,8 @@ def run_cutadapt(
                 clip_cmd += ['-u', str(clip_5p)]
             if clip_3p:
                 clip_cmd += ['-u', str(-clip_3p)]
+            if umi_inside:
+                clip_cmd += ['-u', str(-umi_length), '--rename', '{id}_{cut_suffix}']
             clip_cmd.append(str(adapter_trimmed))
             commands.append(clip_cmd)
             clipped = subprocess.run(
@@ -258,6 +286,20 @@ def run_cutadapt(
             stats['total_bp_output'] = second['total_bp_output']
             if stats['total_reads']:
                 stats['pass_rate'] = 100 * stats['reads_written'] / stats['total_reads']
+
+        if umi:
+            if not stats['reads_written']:
+                return {'status': 'error', 'error': NO_UMI if stats['total_reads'] else 'The file has no reads'}
+            deduplicated = umis.deduplicate(trimmed, output_file, umi_length, cores)
+            trimmed.unlink()
+            stats.update(deduplicated, reads_written=deduplicated['umi_molecules'])
+            stats['pass_rate'] = 100 * stats['reads_written'] / stats['total_reads']
+            if umi == umis.AFTER_ADAPTER and stats['adapter_rate'] < umis.FEW_READS:
+                stats['umi_warning'] = (
+                    f"Only {stats['adapter_rate']:.0f}% of the reads contain the whole adapter and UMI. The others were "
+                    f"discarded. Check the settings and that the reads are long enough. {stats['umi_warning']}").strip()
+            if stats['umi_warning']:
+                logger.warning(f"{input_file.name}: {stats['umi_warning']}")
 
         # If no reads parsed, store raw output for debugging
         if stats['total_reads'] == 0:
@@ -299,7 +341,9 @@ def batch_trim_files(
     progress_callback: Optional[Callable] = None,
     trim_n: bool = True,
     discard_untrimmed: bool = False,
-    error_rate: float = 0.1
+    error_rate: float = 0.1,
+    umi: Optional[str] = None,
+    umi_length: int = 12
 ) -> Tuple[List[Path], pd.DataFrame]:
     """
     Trim multiple FASTQ files in batch.
@@ -314,7 +358,7 @@ def batch_trim_files(
         quality_cutoff: Quality cutoff (default: 20)
         cores: Number of CPU cores (default: 4)
         progress_callback: Optional callable(progress: float, message: str) for progress updates
-        trim_n, discard_untrimmed, error_rate: See run_cutadapt
+        trim_n, discard_untrimmed, error_rate, umi, umi_length: See run_cutadapt
 
     Returns:
         Tuple of:
@@ -367,7 +411,9 @@ def batch_trim_files(
             cores=cores,
             trim_n=trim_n,
             discard_untrimmed=discard_untrimmed,
-            error_rate=error_rate
+            error_rate=error_rate,
+            umi=umi,
+            umi_length=umi_length
         )
 
         stats['sample'] = input_file.stem

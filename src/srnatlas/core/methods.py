@@ -17,6 +17,8 @@ from html import escape
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
+from .umis import POSITIONS
+
 REFERENCES = {
     "ena": "Burgin J, et al. The European Nucleotide Archive in 2022. Nucleic Acids Res. 2023;51(D1):D121-D125. doi:10.1093/nar/gkac1051",
     "demo": "Camps C, et al. Integrated analysis of microRNA and mRNA expression and association with HIF binding reveals the complexity of microRNA expression regulation under hypoxia. Mol Cancer. 2014;13:28. doi:10.1186/1476-4598-13-28",
@@ -157,7 +159,13 @@ def _trimming(s: Dict, v: Dict) -> Section:
         text += f" {'After adapter removal, ' if s['quality_cutoff'] else ''}{_list(ends)}."
     text += f" Reads of {s['min_length']} to {s['max_length']} nt were kept."
     if s["discard_untrimmed"]:
-        text += " Reads without an adapter were discarded."
+        text += f" Reads without {'the complete adapter and UMI' if s.get('umi') == 'after_adapter' else 'an adapter'} were discarded."
+    if s.get("umi"):
+        removed = 100 * (1 - s["umi_molecules"] / s["umi_reads"]) if s.get("umi_reads") else 0
+        text += (f" PCR duplicates were removed with the unique molecular identifiers (UMIs) of {s['umi_length']} nt "
+                 f"{POSITIONS[s['umi']]}: of the trimmed reads with the same UMI and the same sequence, one was kept. No "
+                 f"mismatches were allowed, and reads with an unreadable base in the UMI were discarded. This removed "
+                 f"{removed:.1f}% of the trimmed reads.")
     if s.get("reads_in"):
         text += (f" Of {s['reads_in']:,} reads in {_count(s['files'], 'file')}, {s['reads_out']:,} "
                  f"({100 * s['reads_out'] / s['reads_in']:.1f}%) were kept.")
@@ -167,6 +175,7 @@ def _trimming(s: Dict, v: Dict) -> Section:
         ("Quality cutoff, 3' end", str(s["quality_cutoff"]) if s["quality_cutoff"] else "off"),
         ("Minimum length", f"{s['min_length']} nt"), ("Maximum length", f"{s['max_length']} nt"),
         *([("Random bases removed, 5' and 3' end", " and ".join(map(str, clip.values())))] if any(clip.values()) else []),
+        *([("UMI", f"{s['umi_length']} nt, {POSITIONS[s['umi']]}"), ("Same molecule", "identical UMI and sequence")] if s.get("umi") else []),
         ("Trim N bases", _yes(s["trim_n"])), ("Discard reads without adapter", _yes(s["discard_untrimmed"])),
     ], s.get("commands", []))
 

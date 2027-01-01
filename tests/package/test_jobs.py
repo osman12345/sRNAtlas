@@ -124,7 +124,7 @@ def test_stop_waiting_and_running_jobs(study):
 def test_interrupted_job_is_recognised(study, number):
     root, samples, settings = study
     job = jobs.create_job(root, "x", samples, settings, 2)
-    worker = subprocess.Popen([sys.executable, "-m", "srnatlas", "worker", str(root)], env=jobs._environment())
+    worker = subprocess.Popen([sys.executable, "-m", "srnatlas", "worker", str(root)], env=jobs.package_environment())
     wait(lambda: jobs.Job(job.path).progress().step)
     os.kill(worker.pid, number)
     worker.wait()

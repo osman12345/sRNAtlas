@@ -20,6 +20,7 @@ from config import config
 from modules import methods_log
 from modules.demo_module import demo_reads_loaded
 from srnatlas.core import demo
+from srnatlas.core import umis
 from srnatlas.core.trimming import batch_trim_files, check_cutadapt_installed
 
 
@@ -325,6 +326,37 @@ ADAPTER_PLATFORMS = {
 }
 
 
+def umi_settings(kit: str, key: str) -> Dict:
+    """Ask for the position and length of the UMI. Both are for run_cutadapt"""
+    qiaseq = kit.startswith("QIAseq")
+    use = st.checkbox(
+        "Use UMIs to remove PCR duplicates", value=False, key=f"{key}_use",
+        help="Only for library kits with unique molecular identifiers. Of the reads with the same UMI and the same "
+             "sequence, one is kept. Without UMIs, duplicates must stay, because identical reads are normal for miRNAs.")
+    if not use:
+        if qiaseq:
+            st.caption("This kit adds UMIs of 12 nt after the 3' adapter.")
+        return {'umi': None, 'umi_length': 12}
+    left, right = st.columns(2)
+    position = left.selectbox("Position of the UMI", list(umis.POSITIONS), format_func=lambda p: umis.POSITIONS[p].capitalize(),
+                              key=f"{key}_position_{qiaseq}")
+    length = right.number_input("Length of the UMI (nt)", umis.MIN_LENGTH, umis.MAX_LENGTH, 12, key=f"{key}_length_{qiaseq}",
+                                help="QIAseq miRNA: 12. With 8 or fewer, frequent miRNAs are counted too low.")
+    if position == umis.AFTER_ADAPTER:
+        st.caption("Reads without the whole adapter and UMI are discarded, so the reads must be long enough: "
+                   "at least 53 nt for a 22 nt miRNA with QIAseq.")
+    return {'umi': position, 'umi_length': int(length)}
+
+
+def show_umi_warnings(stats: pd.DataFrame) -> None:
+    """Problems with the UMIs. The same one is shown once, with its samples"""
+    if 'umi_warning' not in stats:
+        return
+    found = stats[stats['umi_warning'].fillna("") != ""]
+    for text, rows in found.groupby('umi_warning', sort=False):
+        st.warning(f"**{', '.join(rows['sample'].astype(str))}:** {text}")
+
+
 def render_trimming_page():
     """Render the adapter trimming page"""
     st.header("✂️ Adapter Trimming")
@@ -544,6 +576,13 @@ def render_trimming_settings():
     elif platform == "BGI/MGI":
         st.info("💡 **BGI/MGI Note:** DNBSEQ and MGISeq platforms use different adapters than Illumina.")
 
+    # Unique molecular identifiers
+    st.markdown("### UMIs")
+    umi = umi_settings(preset, "trim_umi")
+    umi_problem = umis.check(umi['umi'], umi['umi_length'], adapter_5)
+    if umi_problem:
+        st.error(f"{umi_problem}.")
+
     # Length filtering
     st.markdown("### Length Filtering")
 
@@ -624,7 +663,7 @@ def render_trimming_settings():
         st.warning("Please specify a 3' adapter sequence.")
         return
 
-    if st.button("✂️ Run Trimming", type="primary", width="stretch"):
+    if st.button("✂️ Run Trimming", type="primary", width="stretch", disabled=bool(umi_problem)):
         # Create temp directory for output
         temp_dir = Path(tempfile.mkdtemp())
         output_dir = temp_dir / "output"
@@ -675,7 +714,8 @@ def render_trimming_settings():
                 progress_callback=update_progress,
                 trim_n=trim_n,
                 discard_untrimmed=discard_untrimmed,
-                error_rate=error_rate
+                error_rate=error_rate,
+                **umi
             )
 
         progress_bar.progress(1.0)
@@ -692,7 +732,9 @@ def render_trimming_settings():
                 'kit': preset + ("" if adapter_3 == default_3 or preset == "Custom" else ", adapter changed"),
                 'adapter_3': adapter_3, 'adapter_5': adapter_5, 'error_rate': error_rate,
                 'quality_cutoff': quality_cutoff, 'min_length': min_length, 'max_length': max_length,
-                'trim_n': trim_n, 'discard_untrimmed': discard_untrimmed, 'files': len(done),
+                'trim_n': trim_n, 'files': len(done),
+                'discard_untrimmed': discard_untrimmed or umi['umi'] in (umis.AFTER_ADAPTER, umis.BEFORE_ADAPTER),
+                **(umis.totals(done, umi['umi'], umi['umi_length']) if len(done) else {}),
                 'reads_in': int(done['total_reads'].sum()), 'reads_out': int(done['reads_written'].sum()),
                 'commands': done['command'].iloc[0].split('\n') if len(done) else [],
             }, ['cutadapt'], after=['data'] if use_project else [])
@@ -733,6 +775,8 @@ def render_trimming_results():
     with col4:
         st.metric("Avg Adapter Rate", f"{avg_adapter_rate:.1f}%")
 
+    show_umi_warnings(stats_df)
+
     # Check for issues (0 reads processed)
     if total_reads == 0:
         st.error("⚠️ **No reads were processed!** This usually means:")
@@ -765,12 +809,13 @@ def render_trimming_results():
     st.subheader("Per-Sample Statistics")
 
     display_cols = ['sample', 'total_reads', 'reads_with_adapter', 'reads_written',
-                    'reads_too_short', 'adapter_rate', 'pass_rate', 'status']
+                    'reads_too_short', 'adapter_rate', 'duplicate_rate', 'pass_rate', 'status']
     display_cols = [c for c in display_cols if c in stats_df.columns]
 
     st.dataframe(
         stats_df[display_cols].style.format({
             'adapter_rate': '{:.1f}%',
+            **({'duplicate_rate': '{:.1f}%'} if 'duplicate_rate' in display_cols else {}),
             'pass_rate': '{:.1f}%',
             'total_reads': '{:,}',
             'reads_with_adapter': '{:,}',
@@ -798,6 +843,14 @@ def render_trimming_results():
             y=stats_df['reads_written'],
             marker_color='#00A087'
         ))
+
+        if 'duplicate_rate' in stats_df:
+            fig.add_trace(go.Bar(
+                name='PCR Duplicates',
+                x=stats_df['sample'],
+                y=stats_df['umi_reads'] - stats_df['umi_molecules'],
+                marker_color='#F39B7F'
+            ))
 
         fig.add_trace(go.Bar(
             name='Too Short',

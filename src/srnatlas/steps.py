@@ -42,6 +42,7 @@ def trim(config: Dict, sample: str, output: Path, threads: int) -> None:
         min_length=options["min_length"], max_length=options["max_length"],
         quality_cutoff=options["quality"], cores=threads,
         clip_5p=options["clip_5p"], clip_3p=options["clip_3p"],
+        umi=options["umi"], umi_length=options["umi_length"],
     ), "Trimming")
     _write_json(stats, output.with_name(f"{sample}.json"))
 

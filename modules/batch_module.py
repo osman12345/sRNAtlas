@@ -19,9 +19,9 @@ from modules import methods_log
 from modules.alignment_module import species_index
 from modules.de_module import index_by_sample
 from modules.demo_module import demo_reads_loaded
-from modules.trimming_module import ADAPTER_PRESETS
+from modules.trimming_module import ADAPTER_PRESETS, show_umi_warnings, umi_settings
 from srnatlas import jobs
-from srnatlas.core import demo
+from srnatlas.core import demo, umis
 from srnatlas.core.conditions import from_names
 from srnatlas.core.public_data import clean_name
 from srnatlas.core.reference_sets import list_reference_sets
@@ -229,6 +229,7 @@ def choose_settings() -> tuple:
     adapter = st.text_input("3' adapter", KITS[kit]['3_adapter'], key=f"batch_adapter_{kit}").strip().upper()
     if adapter != KITS[kit]['3_adapter'] and kit != "Custom":
         kit += ", adapter changed"
+    umi = umi_settings(kit, "batch_umi")
     with st.expander("More settings"):
         a, b, c = st.columns(3)
         trimming = {
@@ -239,6 +240,7 @@ def choose_settings() -> tuple:
             'clip_5p': a.number_input("Random bases at the 5' end", 0, 10, 0, key="batch_clip_5p",
                                       help="Some kits add random bases next to the adapters. NEXTFLEX v3: 4 and 4."),
             'clip_3p': b.number_input("Random bases at the 3' end", 0, 10, 0, key="batch_clip_3p"),
+            **umi,
         }
         alignment = {
             'mismatches': a.number_input("Mismatches", 0, 3, config.alignment.mismatches, key="batch_mismatches"),
@@ -264,7 +266,8 @@ def problem_with(samples: pd.DataFrame, trimming: Dict) -> str:
         return "Enter the sequence of the 3' adapter."
     if trimming['min_length'] > trimming['max_length']:
         return "The shortest read is longer than the longest."
-    return ""
+    problem = umis.check(trimming['umi'], trimming['umi_length'], clip_3p=trimming['clip_3p'])
+    return f"{problem}." if problem else ""
 
 
 def origin_of(samples: pd.DataFrame) -> Optional[Dict]:
@@ -450,6 +453,8 @@ def show_job(job: jobs.Job) -> None:
         if st.session_state.get('batch_opened') == job.id and job.state == jobs.COMPLETED:
             st.success("The results are open. See **Counting**, **DE Analysis**, **Targets** and **Reports**. "
                        "Save them as a project on the **Project** page.")
+            if st.session_state.get('trim_stats') is not None:
+                show_umi_warnings(st.session_state.trim_stats)
         log = job.log()
         if log:
             with st.expander("Log"):
