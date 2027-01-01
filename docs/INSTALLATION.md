@@ -1,240 +1,93 @@
-# sRNAtlas Installation Guide
+# sRNAtlas Installation
 
-Detailed setup instructions for all platforms.
+sRNAtlas needs Python 3.11 or newer, Bowtie 1, SAMtools and Cutadapt. It runs on Linux and macOS, and on Windows through WSL2.
 
----
-
-## Quick Install
+## Conda (recommended)
 
 ```bash
-# Clone repository
-git clone https://github.com/yourusername/sRNAtlas.git
+git clone https://github.com/osman12345/sRNAtlas.git
 cd sRNAtlas
-
-# Create conda environment
-conda create -n srnatlas python=3.10
+conda create -n srnatlas -c conda-forge -c bioconda python=3.11 bowtie samtools
 conda activate srnatlas
-
-# Install dependencies
 pip install -r requirements.txt
-conda install -c bioconda bowtie samtools
-
-# Run
 streamlit run app/main.py
 ```
 
----
+Open http://localhost:8501 in your browser. The next time, only `conda activate srnatlas` and the last line are needed.
 
-## System Requirements
+- **Mac with Apple silicon:** if Bowtie or SAMtools is not found, put `CONDA_SUBDIR=osx-64` in front of the `conda create` command.
+- **Windows:** install [WSL2](https://learn.microsoft.com/windows/wsl/install), open Ubuntu and follow the steps above.
+- **miRanda** (optional, for the Targets page): `conda install -c bioconda miranda`
 
-### Minimum
-- Python 3.9+
-- 4 GB RAM
-- 10 GB disk space
+## Ubuntu and Debian without Conda
 
-### Recommended
-- Python 3.10+
-- 16 GB RAM
-- 50 GB disk space
-- SSD storage
-
----
-
-## Platform-Specific Instructions
-
-### Linux (Ubuntu/Debian)
+Python must be 3.11 or newer. Check with `python3 --version`.
 
 ```bash
-# System dependencies
-sudo apt-get update
-sudo apt-get install -y build-essential zlib1g-dev libbz2-dev liblzma-dev
-
-# Install Miniconda (if not installed)
-wget https://repo.anaconda.com/miniconda/Miniconda3-latest-Linux-x86_64.sh
-bash Miniconda3-latest-Linux-x86_64.sh
-
-# Create environment
-conda create -n srnatlas python=3.10
-conda activate srnatlas
-
-# Install bioinformatics tools
-conda install -c bioconda bowtie samtools
-
-# Install Python packages
-pip install streamlit streamlit-option-menu pandas numpy plotly pysam cutadapt
-
-# Clone and run
-git clone https://github.com/yourusername/sRNAtlas.git
+sudo apt-get install bowtie samtools python3-venv
+git clone https://github.com/osman12345/sRNAtlas.git
 cd sRNAtlas
+python3 -m venv venv
+source venv/bin/activate
+pip install -r requirements.txt
 streamlit run app/main.py
 ```
 
-### macOS
+## Docker
 
 ```bash
-# Install Homebrew (if not installed)
-/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-
-# Install Miniconda
-brew install --cask miniconda
-conda init zsh  # or bash
-
-# Create environment
-conda create -n srnatlas python=3.10
-conda activate srnatlas
-
-# Install tools
-conda install -c bioconda bowtie samtools
-pip install cutadapt
-
-# Install Python packages
-pip install streamlit streamlit-option-menu pandas numpy plotly pysam
-
-# Clone and run
-git clone https://github.com/yourusername/sRNAtlas.git
+git clone https://github.com/osman12345/sRNAtlas.git
 cd sRNAtlas
-streamlit run app/main.py
+docker compose up -d
 ```
 
-**Apple Silicon (M1/M2) Note:**
-```bash
-# If conda install fails, try:
-CONDA_SUBDIR=osx-64 conda install -c bioconda bowtie samtools
-```
+Open http://localhost:8501. Reference sets are kept in `data`, and saved projects and alignments in `output`. In Docker, a file can be up to 500 MB. Change `--server.maxUploadSize` in the `Dockerfile` to allow larger files.
 
-### Windows (WSL2)
-
-We recommend using Windows Subsystem for Linux:
+## Command line only
 
 ```bash
-# Enable WSL2 (PowerShell as Admin)
-wsl --install
-
-# Open Ubuntu terminal, then follow Linux instructions above
+pip install -e ".[workflow]"
+srnatlas --help
 ```
 
----
+Bowtie and SAMtools must be installed too. See [COMMAND_LINE.md](COMMAND_LINE.md).
 
-## Python Dependencies
+## Check the installation
 
-### Core Requirements
-```
-streamlit>=1.28.0
-streamlit-option-menu>=0.3.6
-pandas>=2.0.0
-numpy>=1.24.0
-plotly>=5.18.0
-pysam>=0.22.0
-```
-
-### Optional Dependencies
-```
-pydeseq2>=0.4.0      # Differential expression
-scipy>=1.11.0        # Statistics
-scikit-learn>=1.3.0  # Machine learning
-matplotlib>=3.8.0    # Additional plotting
-seaborn>=0.13.0      # Statistical visualization
-```
-
----
-
-## External Tools
-
-### Bowtie (Required for Alignment)
 ```bash
-# Conda (recommended)
-conda install -c bioconda bowtie
-
-# Verify
 bowtie --version
-```
-
-**Note:** Use Bowtie v1, not Bowtie2. Bowtie v1 is optimized for short reads (<50 bp).
-
-### Samtools (Required for BAM processing)
-```bash
-# Conda
-conda install -c bioconda samtools
-
-# Verify
 samtools --version
-```
-
-### Cutadapt (Required for Trimming)
-```bash
-# pip (recommended)
-pip install cutadapt
-
-# Verify
 cutadapt --version
 ```
 
----
+Then click *Load demo* on the Home page and follow the [Quick Start](QUICK_START.md).
 
-## Running sRNAtlas
+## Hardware
 
-### Development Mode
-```bash
-cd sRNAtlas
-streamlit run app/main.py
-```
+- **Disk:** allow several times the size of your FASTQ files. Trimmed reads and alignments are stored too.
+- **Temporary files:** trimmed reads go to the temporary folder of the system. If that is small or in memory, start the app with `TMPDIR=/path/to/large/folder`.
+- **Processor:** trimming and alignment use several cores. Set the number on the Trimming and Alignment pages.
 
-Access at: http://localhost:8501
+## Use on a server
 
-### Production Mode
-```bash
-streamlit run app/main.py --server.port 80 --server.headless true
-```
+sRNAtlas has no login. Anyone who can reach the address can use it, and all users share the same output folder. Use it on a trusted network or behind a proxy with a login.
 
----
-
-## Troubleshooting Installation
-
-### "bowtie: command not found"
-```bash
-# Check if installed
-which bowtie
-
-# Or install via conda
-conda install -c bioconda bowtie
-```
-
-### "No module named 'pysam'"
-```bash
-# Install with pip
-pip install pysam
-
-# Or use conda
-conda install -c bioconda pysam
-```
-
-### Streamlit errors
-```bash
-# Clear cache
-streamlit cache clear
-
-# Reinstall streamlit
-pip install --upgrade streamlit streamlit-option-menu
-```
-
----
-
-## Updating sRNAtlas
+## Update
 
 ```bash
-cd sRNAtlas
-git pull origin main
+git pull
 pip install -r requirements.txt --upgrade
 ```
 
----
+With Docker: `git pull && docker compose up -d --build`
 
-## Getting Help
+## Problems
 
-- Check the Help module in the application
-- Review documentation in docs/ folder
-- Open an issue on GitHub
+| Message | Solution |
+|---|---|
+| `bowtie: command not found` | Activate the environment: `conda activate srnatlas` |
+| `No module named 'pysam'` | `pip install pysam`, in the same environment |
+| `No matching distribution found for pydeseq2` | Python is older than 3.11. Make a new environment |
+| `Port 8501 is already in use` | `streamlit run app/main.py --server.port 8502` |
 
----
-
-*sRNAtlas Installation Guide v1.3.0*
+For other problems, open an [issue](https://github.com/osman12345/sRNAtlas/issues).

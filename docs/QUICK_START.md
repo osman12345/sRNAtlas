@@ -1,156 +1,58 @@
-# sRNAtlas Quick Start Guide
+# sRNAtlas Quick Start
 
-Get your small RNA-seq analysis running in 10 minutes!
+## Try the demo
 
----
+The demo has four samples of human MCF-7 cells, in normal oxygen and after 48 hours of hypoxia. You can compare your result with the publication ([Camps et al. 2014](https://doi.org/10.1186/1476-4598-13-28)).
 
-## Before You Begin
+1. **Home:** click *Load demo*. The first time, this downloads about 125 MB.
+2. **Databases:** under *Add a species*, click *Homo sapiens (human)*. You need to do this once.
+3. **Trimming:** in *Settings*, click *Run Trimming*. The adapter is already selected.
+4. **Alignment:** keep the human reference set. In *Run Alignment*, click *Start Alignment*.
+5. **Counting:** click *Count miRNAs*.
+6. **DE Analysis:** in *Run Analysis*, click *Run Differential Expression Analysis*. Then open *Demo vs paper*.
 
-Ensure you have:
-- FASTQ files from small RNA-seq
-- Know your adapter sequence (or library prep kit)
-- Know your organism
+In a hurry? On the **DE Analysis** page, click *Load demo counts* and start at step 6.
 
----
+## Analyze your own data
 
-## Step 1: Create a Project (1 min)
+You need FASTQ files and the name of the library kit or its 3' adapter.
 
-1. Click **Project** in the sidebar
-2. Go to **Project Settings** tab
-3. Enter your project name
-4. Select organism (optional)
-5. Click **Create Project**
+| Step | Page | What to do |
+|---|---|---|
+| 1 | Project | Enter a project name. Upload your files and click *Add Files to Project*, or import a study by its accession |
+| 2 | Quality Control | Click *Run QC Analysis* |
+| 3 | Trimming | Choose your library kit and click *Run Trimming* |
+| 4 | Databases | Add your species, once |
+| 5 | Alignment | Choose the reference set and click *Start Alignment* |
+| 6 | Post-Align QC | Click *Run Post-Alignment QC* |
+| 7 | Counting | Click *Count miRNAs*. Remove low counts under *Filtering* |
+| 8 | DE Analysis | Upload a sample table, choose the groups and run the analysis |
+| 9 | Targets, GO/Pathway | Find target genes and their functions |
+| 10 | Reports | Download the report, with the methods text |
 
----
+**Save your work** under *Project > Save* before you close the browser tab.
 
-## Step 2: Upload Your Data (2 min)
+## Sample table
 
-1. Stay in **Project** module
-2. Go to **Data Upload** tab
-3. Drag & drop your `.fastq.gz` files
-4. Click **Add Files to Project**
+The DE Analysis page needs to know which group each sample belongs to. Imported studies and the demo have this table already. For your own files, upload a CSV file:
 
-**Tip:** Files up to 2GB supported. Use gzip compression.
+```csv
+sample,condition
+ctrl_1,control
+ctrl_2,control
+treated_1,treated
+treated_2,treated
+```
 
----
+The sample names are the file names without the extension, for example `ctrl_1` for `ctrl_1.fastq.gz`.
 
-## Step 3: Quality Control (2 min)
+## What to expect
 
-1. Click **Quality Control** in sidebar
-2. Go to **Upload Data** tab
-3. Select **Use files from Project**
-4. Click **Run QC Analysis**
+| Check | Good sign |
+|---|---|
+| Trimming | Most reads have the adapter, and most are kept |
+| Read length after trimming | A peak at 21 to 23 nt |
+| Alignment | More than half of the reads align |
+| Strand | At least 90% of reads on the sense strand |
 
-**Check these tabs:**
-- **Read Statistics**: Total reads, quality scores
-- **Size Distribution**: Look for peak at 21-23 nt (miRNA)
-- **Contamination Check**: Adapter and rRNA content
-
----
-
-## Step 4: Trim Adapters (2 min)
-
-1. Click **Trimming** in sidebar
-2. In **Input Files** tab, select "Use files from Project"
-3. In **Trimming Settings** tab:
-   - Select your adapter preset (e.g., Illumina TruSeq)
-   - Set min length: 18 nt
-   - Set max length: 35 nt
-4. Click **Run Trimming**
-
-**Expected:** >70% reads passing filters
-
----
-
-## Step 5: Set Up Reference (2 min)
-
-1. Click **Databases** in sidebar
-2. In **miRBase** tab:
-   - Select your organism (e.g., `hsa` for human)
-   - Click **Download from miRBase**
-3. After download completes, click **Build Bowtie Index**
-4. Wait for index to build (1-2 min)
-
----
-
-## Step 6: Align Reads (2 min)
-
-1. Click **Alignment** in sidebar
-2. Verify reference index is selected (from step 5)
-3. In **Run Alignment** tab:
-   - Select "Use trimmed files from previous step"
-   - Keep default settings
-4. Click **Start Alignment**
-
-**Expected:** >50% alignment rate
-
----
-
-## Step 7: Post-Alignment QC (1 min)
-
-1. Click **Post-Align QC** in sidebar
-2. Click **Run Post-Alignment QC**
-
-**Check:**
-- Mapping statistics
-- 5' nucleotide bias (T/U enrichment = good miRNA library)
-- RNA composition
-
----
-
-## Next Steps
-
-Continue your analysis:
-- **Counting**: Generate count matrix for all samples
-- **DE Analysis**: Compare conditions (need replicates)
-- **Targets**: Predict miRNA targets
-- **GO/Pathway**: Functional enrichment
-
----
-
-## Quick Reference
-
-### Recommended Settings for miRNA
-
-| Parameter | Value |
-|-----------|-------|
-| Min read length | 18 nt |
-| Max read length | 25 nt |
-| Mismatches | 0-1 |
-| Multi-map limit | 10 |
-
-### Expected Results
-
-| Metric | Good | Check |
-|--------|------|-------|
-| Trimming pass | >70% | <50% |
-| Alignment rate | >70% | <30% |
-| 5' U bias | >50% | <30% |
-
----
-
-## Common Issues
-
-**0 reads after trimming?**
-- Try different adapter preset
-- Check if files are already trimmed
-
-**0% alignment?**
-- Build the Bowtie index first
-- Verify organism matches your samples
-
-**Low alignment (<30%)?**
-- Check for rRNA contamination
-- Verify adapters were trimmed
-
----
-
-## Need More Help?
-
-- Click **Help** in sidebar for full documentation
-- Check the Troubleshooting section
-- Review the FAQ
-
----
-
-*sRNAtlas - Comprehensive Small RNA-seq Analysis*
+If a check looks wrong, see *Troubleshooting* in the [User Guide](https://github.com/osman12345/sRNAtlas/blob/main/docs/USER_GUIDE.md) or on the Help page.

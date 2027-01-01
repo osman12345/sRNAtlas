@@ -35,7 +35,7 @@ SAVEABLE_KEYS = [
     'annotated_counts',
     'sample_stats',
     'rna_composition',
-    'metadata',
+    'sample_metadata',
     'annotations',
 
     # DE results
@@ -65,6 +65,7 @@ SAVEABLE_KEYS = [
     # Project info
     'project_name',
     'project_description',
+    'organism',
 ]
 
 
@@ -343,24 +344,24 @@ Tool Version: {config.version}
             readme += "- results/: Analysis result files\n"
 
             # Count matrix
-            if 'count_matrix' in st.session_state:
+            if st.session_state.get('count_matrix') is not None:
                 counts = st.session_state.count_matrix
                 zf.writestr('results/count_matrix.csv', counts.to_csv())
 
             # Annotated counts
-            if 'annotated_counts' in st.session_state:
+            if st.session_state.get('annotated_counts') is not None:
                 ann_counts = st.session_state.annotated_counts
                 zf.writestr('results/annotated_counts.csv', ann_counts.to_csv())
 
             # DE results
-            if 'de_results' in st.session_state:
+            if st.session_state.get('de_results'):
                 de_results = st.session_state.de_results
                 for comp, df in de_results.get('results', {}).items():
                     if isinstance(df, pd.DataFrame):
                         zf.writestr(f'results/de_{comp}.csv', df.to_csv())
 
             # Enrichment results
-            if 'enrichment_results' in st.session_state:
+            if st.session_state.get('enrichment_results'):
                 enrich = st.session_state.enrichment_results
                 for source, df in enrich.get('results', {}).items():
                     if isinstance(df, pd.DataFrame):
@@ -386,10 +387,9 @@ Tool Version: {config.version}
                 zf.writestr('methods.md', methods_markdown(methods))
 
             # Metadata
-            if 'metadata' in st.session_state:
-                meta = st.session_state.metadata
-                if isinstance(meta, pd.DataFrame):
-                    zf.writestr('config/sample_metadata.csv', meta.to_csv(index=False))
+            meta = st.session_state.get('sample_metadata')
+            if isinstance(meta, pd.DataFrame):
+                zf.writestr('config/sample_metadata.csv', meta.to_csv(index=False))
 
         # Write README
         zf.writestr('README.md', readme)

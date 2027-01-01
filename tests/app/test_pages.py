@@ -383,3 +383,50 @@ def test_alignment_is_repeated_for_new_reads_and_recorded(tmp_path, library):
     assert bam.stat().st_mtime_ns != first
     html = report_of(app)
     assert "Bowtie" in html and "bowtie " in html and str(tmp_path) not in html
+
+
+def test_help_describes_every_page():
+    import re
+
+    from modules.help_module import DOCS, split_sections
+
+    guide = split_sections((DOCS / "USER_GUIDE.md").read_text(), 2)
+    source = (DOCS.parent / "app" / "main.py").read_text()
+    menu = re.findall(r'"([^"]+)"', source.split("options=[")[1].split("]")[0])
+    assert [p for p in menu if p not in ("Home", "Help")] == [t for t in split_sections(guide["Pages"], 3) if t]
+    app = page("help_module", "render_help_page")
+    assert {"Counting", "How do I cite sRNAtlas?"} <= {e.label for e in app.expander}
+
+
+def test_documented_defaults():
+    from config import config
+    from modules.help_module import DOCS, split_sections
+
+    table = split_sections((DOCS / "USER_GUIDE.md").read_text(), 2)["Default settings"]
+    a, c = config.alignment, config.counting
+    for row in (f"Mismatches (`-v`) | {a.mismatches} |", f"Alignments per read (`-k`) | {a.max_alignments} |",
+                f"Minimum CPM | {c.min_cpm} in at least {c.min_samples_detected} samples |"):
+        assert row in table
+    trimming = page("trimming_module", "render_trimming_page")
+    value = {s.label: s.value for s in trimming.slider}
+    assert f"| {value['Minimum Length']} to {value['Maximum Length']} nt |" in table
+    assert f"Quality cutoff | {value['Quality Cutoff (Phred)']} |" in table
+
+
+def test_project_export_and_save_with_counts_only(experiment):
+    import io
+    import zipfile
+
+    counts, metadata = experiment
+    source = ("import modules, streamlit as st\nfrom modules import project_module as p\n"
+              "st.session_state.zip = p.export_project_zip().getvalue()\n"
+              "saved = p.create_project_snapshot()\ndel st.session_state['sample_metadata']\n"
+              "p.restore_project_snapshot(saved)\n")
+    app = AppTest.from_string(source, default_timeout=60)
+    for key, value in {"count_matrix": counts, "sample_metadata": metadata, "annotated_counts": None,
+                       "de_results": None, "enrichment_results": None}.items():
+        app.session_state[key] = value
+    run(app)
+    names = zipfile.ZipFile(io.BytesIO(app.session_state["zip"])).namelist()
+    assert {"results/count_matrix.csv", "config/sample_metadata.csv", "project.srna"} <= set(names)
+    assert app.session_state["sample_metadata"].equals(metadata)

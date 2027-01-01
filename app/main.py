@@ -292,10 +292,10 @@ def render_home():
         """)
 
         st.markdown("""
-        ### ⚡ Batch & Reports
-        - Full pipeline automation
+        ### 📋 Projects & Reports
+        - Import of published studies
         - Project save/load
-        - HTML/PDF reports
+        - HTML report with methods
         - Result export
         """)
 
@@ -325,7 +325,7 @@ def render_home():
         - 💾 **Save** your analysis progress
         - 📂 **Load** previous projects
         - 📤 **Export** results as ZIP
-        - ⚡ **Batch** process multiple samples
+        - 🌐 **Import** published studies by accession
 
         **Supported Input:**
         - Raw FASTQ files
@@ -342,7 +342,7 @@ def render_home():
         ("✂️ Adapter Trimming", "Cutadapt with common presets"),
         ("🎯 Target Prediction", "TargetScan, seed sites and miRanda"),
         ("📊 Interactive Plots", "Plotly-powered visualizations"),
-        ("⚡ Batch Processing", "Automate full pipeline"),
+        ("🌐 Public Data", "Import from GEO, SRA, ENA, DDBJ and ArrayExpress"),
         ("💾 Project Management", "Save/load analysis sessions"),
         ("🔬 Robust Statistics", "pyDESeq2 with global FDR"),
         ("📥 Flexible Input", "FASTQ, BAM, or count matrices"),
