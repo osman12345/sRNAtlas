@@ -28,7 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - Human, mouse and zebrafish references come with sRNAtlas as one fixed release, 2027.1. No download is needed, and the report names the release
-- New Databases page: one overview, one card per species, and one place for your own references
+- New Databases page: one overview, one card per species, and one place for your own references. The overview shows every type of RNA and explains that the numbers are sequences, not genes
 - Downloads of piRNAs and genomes are compared with a known checksum
 - Reference sets have names and CCA ends for mitochondrial tRNAs and the extra 5' G of tRNA-His. Update existing sets on the Databases page, then align again
 - README, guides and Help page rewritten. The Help page shows the guides in `docs/`
