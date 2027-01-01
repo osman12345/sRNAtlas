@@ -93,7 +93,7 @@ def _fetch(url: str, target: Path, progress: Callable[[str], None], attempts: in
                     for chunk in response.iter_content(CHUNK):
                         out.write(chunk)
                         have += len(chunk)
-                        percent = 10 * (10 * have // total) if total else 0
+                        percent = 5 * (20 * have // total) if total else 0
                         if percent != reported:
                             progress(f"Downloaded {percent}% of {total / 1e6:.0f} MB")
                             reported = percent
@@ -141,6 +141,16 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def remove_unfinished(code: str, root: Path) -> None:
+    """Delete what a program that was killed left behind, which can be many GB. Only for who has the lock.
+
+    A download that was cut off is kept.
+    """
+    for folder in Path(root).iterdir():
+        if re.fullmatch(rf"\.new-{re.escape(code)}-[a-z0-9_]{{8}}", folder.name):
+            shutil.rmtree(folder, ignore_errors=True)
+
+
 def prepare_genome(code: str, root: Path, fasta: Optional[Path] = None, threads: int = 4,
                    progress: Callable[[str], None] = logger.info) -> Genome:
     """The genome ``code`` in ``root``. It is made when it is not there.
@@ -161,6 +171,7 @@ def prepare_genome(code: str, root: Path, fasta: Optional[Path] = None, threads:
             return load_genome(final)
         if final.exists():
             raise ValueError(f"{final} exists, but is not a genome made by sRNAtlas")
+        remove_unfinished(code, root)
         download = None
         if fasta is None:
             source = address = species["genome"]

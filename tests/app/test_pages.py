@@ -714,6 +714,46 @@ def test_new_mirnas_page():
     assert page("new_mirna_module", "render_new_mirna_page", new_mirnas=saved).metric[1].value == "1"
 
 
+def test_get_genome_button(tmp_path, monkeypatch):
+    from config import config
+    from srnatlas import genome_jobs
+    from srnatlas.core.reference_sets import only_one
+
+    monkeypatch.setattr(config.paths, "reference_dir", tmp_path)
+    monkeypatch.setattr("modules.database_module.check_bowtie_installed", lambda: True)
+    monkeypatch.setattr("modules.new_mirna_module.mirdeep_folder", lambda: None)
+    started = []
+    monkeypatch.setattr(genome_jobs, "start_genome", lambda code, root, threads: started.append((code, root)))
+
+    def buttons(app):
+        return {b.key.removeprefix("get_genome_"): b.disabled for b in app.button if b.label == "⬇️ Get genome"}
+
+    app = page("database_module", "render_database_page")
+    assert buttons(app) == {"hsa": False, "mmu": False, "dre": False}
+    assert any("miRDeep2, which was not found" in e.label for e in app.expander)
+    run(app.button(key="get_genome_dre").click())
+    assert started == [("dre", tmp_path / "genomes")]
+
+    genomes = tmp_path / "genomes"
+    genomes.mkdir()
+    with only_one(genomes / ".dre.run"):  # as the program does while it runs
+        (genomes / ".dre.log").write_text("INFO Downloading the zebrafish genome\nINFO Downloaded 35% of 410 MB\n")
+        app = page("database_module", "render_database_page")
+        assert buttons(app) == {"hsa": True, "mmu": True}  # one at a time
+        assert [b.key for b in app.button if "Stop" in b.label] == ["stop_genome_dre"]
+        assert genome_jobs.genome_state("dre", genomes)[:3] == ("running", "Downloaded 35% of 410 MB", 35)
+        with open(genomes / ".dre.log", "a") as log:
+            log.write("INFO Building the index. This can take an hour\nINFO Building Bowtie index: bowtie-build x y\n")
+        app = page("database_module", "render_database_page")
+        assert "Building the index. This can take an hour." in [c.value for c in app.caption]
+    assert any("interrupted" in w.value for w in page("database_module", "render_database_page").warning)
+    (genomes / ".dre.log").write_text("INFO Downloading\nsrnatlas genome: No space\n")
+    assert any("No space" in e.value for e in page("database_module", "render_database_page").error)
+    with only_one(genomes / ".dre.lock"):
+        app = page("database_module", "render_database_page")
+        assert any("by a batch job" in m.value for m in app.markdown) and "dre" not in buttons(app)
+
+
 def test_option_to_look_for_new_mirnas(tmp_path, monkeypatch):
     """Needs miRDeep2, and a genome that is there or can be downloaded."""
     from config import config
